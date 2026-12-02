@@ -7,7 +7,15 @@
     "transport": "slack-webhook",
     "runId": "46705747445"
   },
-  "pending": null,
+  "pending": {
+    "cutoff": "2026-12-02T17:37:59.188Z",
+    "date": "2026-12-02",
+    "mode": "send",
+    "runId": "46934046115",
+    "localCoverage": {
+      "orbit": "2026-12-02T17:35:05.825Z"
+    }
+  },
   "lastDate": "2026-12-01",
   "lastTestRun": "36992282000",
   "localCoverage": {
