@@ -2,7 +2,7 @@ import { renderTagControls, mountTagControls, scheduleTagSuggestions } from './t
 // Full-page new-ticket composer. Creation happens only on explicit Save or Send.
 // The existing ticket/draft/upload funnel remains responsible for retries.
 
-import { AGENTS, CATEGORIES, CHANNELS, CUSTOMERS, TICKETS, TICKET_TEMPLATES, CANNED_RESPONSES } from '../core/data.js';
+import { AGENTS, CATEGORIES, CHANNELS, CUSTOMERS, TICKETS, TICKET_TEMPLATES, CANNED_RESPONSES, TAG_LIBRARY } from '../core/data.js';
 import { can } from '../core/permissions.js';
 import { SESSION, CURRENT_TICKET, setComposeTabValue } from '../core/state.js';
 import { updateNavBadges } from '../core/router.js';
@@ -18,7 +18,7 @@ import { matchesContact, hasContact } from '../customers/contacts.js';
 import { saveDraft, saveDraftRecipients, saveDraftAttachments, flushPersonalDraft, prepareDraftSend, finishDraftSend, textHtml } from './drafts.js';
 import { mountComposer, disposeComposer, getHtml, getPlainText, setText, setHtml, isRich } from './composer.js';
 import { appendTemplate, resolveTemplate, unresolvedVariables } from './template-content.js';
-import { showMacroPanel } from './macros.js';
+import { showMacroPanel, showApplyMacroModal } from './macros.js';
 import { favouritesRow, loadTemplateFavourites, templateKey } from './template-favourites.js';
 import { callClaude } from '../ai/client.js';
 import { fmtBytes } from './attachment-chips.js';
@@ -545,6 +545,64 @@ function insertResponse(template) {
   return appendTemplate(newTicketContext(), template);
 }
 
+async function applyNewTicketMacro(macro) {
+  if (!currentWorkspace() || NT.busy || NT.aiBusy || !visible('message') || !can('tickets.reply')) return;
+  if (NT.createdTicket) { showToast('Open the saved ticket to apply a macro.', 'warn'); return; }
+  harvestWorkspace();
+  const actions = macro.actions || [];
+  if (actions.some(a => !['tag', 'category', 'priority', 'assign', 'reply'].includes(a.kind) || (a.kind === 'assign' && a.value === 'unassign'))) {
+    showToast('This macro needs a saved ticket. Save as draft, then apply it from the ticket.', 'warn'); return;
+  }
+  if (actions.some(a => a.kind !== 'reply') && !can('tickets.edit')) {
+    showToast('You do not have permission to change ticket details.', 'warn'); return;
+  }
+  const scope = NT.scope;
+  const current = () => NT.scope === scope && currentWorkspace();
+  let categories = CATEGORIES;
+  if (actions.some(a => a.kind === 'category') && isSessionApiBacked()) {
+    setBusy(true, 'Checking macro…');
+    try { categories = (await apiGet('/api/v1/categories')).categories; }
+    catch { if (current()) showToast('Could not check ticket categories. Try again.', 'warn'); return; }
+    finally { if (current()) setBusy(false); }
+  }
+  if (!current()) return;
+  if (!Array.isArray(categories) || actions.some(a => a.kind === 'category' && a.value && !categories.some(c => c.key === a.value && c.is_active))) {
+    showToast('A ticket category is unavailable. Edit the macro before applying it.', 'warn'); return;
+  }
+  const replies = actions.filter(a => a.kind === 'reply').map(a => CANNED_RESPONSES.find(r => (r._uuid || r.id) === a.templateId));
+  if (replies.some(r => !r)) { showToast('A reply template is unavailable. Edit the macro before applying it.', 'warn'); return; }
+  if (replies.length && !NT.customer && !validEmail(NT.email)) {
+    showToast('Choose a customer or enter an email before applying this macro.', 'warn'); return;
+  }
+  if (actions.some(a => a.kind === 'assign' && !AGENTS.some(agent => agent.name === a.value && agent.active !== false)) ||
+      actions.some(a => a.kind === 'priority' && !['low', 'normal', 'high', 'urgent'].includes(a.value)) ||
+      actions.some(a => a.kind === 'tag' && !TAG_LIBRARY.some(t => t.tag === a.value))) {
+    showToast('A macro step is unavailable. Edit the macro before applying it.', 'warn'); return;
+  }
+  if (categories !== CATEGORIES) CATEGORIES.splice(0, CATEGORIES.length, ...categories);
+  // Inputs remain editable during preflight; preserve their latest contents.
+  harvestWorkspace();
+  for (const action of actions) {
+    if (action.kind === 'tag' && !NT.tags.includes(action.value)) NT.tags.push(action.value);
+    if (action.kind === 'category') {
+      NT.categoryValue = action.value || '';
+      NT.categoryLabel = categories.find(c => c.key === action.value)?.label || '';
+    }
+    if (action.kind === 'priority') NT.priority = action.value;
+    if (action.kind === 'assign') {
+      const agent = AGENTS.find(a => a.name === action.value);
+      NT.agentUserId = agent.userId || agent.name; NT.agentName = agent.name;
+    }
+  }
+  renderWorkspace();
+  if (replies.length) {
+    await appendTemplate(newTicketContext(), {
+      text: replies.map(r => r.text || '').join('\n\n'),
+      html: replies.map(r => r.html || `<p>${window.escHtml(r.text || '').replace(/\n/g, '<br>')}</p>`).join(''),
+    }, () => showToast('Reply draft inserted. Review it before sending.', 'success'));
+  } else showToast('Macro applied to the unfinished ticket.', 'success');
+}
+
 async function changeNewTicketTag(tag, remove) {
   if (!currentWorkspace() || NT.busy) return;
   const scope = NT.scope;
@@ -584,6 +642,8 @@ function renderWorkspace() {
       <div class="nt-writing-tools"><div class="composer-actions" role="group" aria-label="Message tools">
       <button type="button" class="btn btn-sm composer-tool" data-action="nt.responses" aria-label="Insert template" aria-keyshortcuts="Control+Shift+Space Meta+Shift+Space" title="Insert template (Ctrl/Cmd+Shift+Space)" ${NT.aiBusy ? 'disabled' : ''}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>
+      </button><button type="button" class="btn btn-sm composer-tool" data-action="nt.macros" aria-label="Apply macro" title="Apply macro">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7z"/></svg>
       </button><button type="button" class="btn btn-sm composer-tool" data-action="nt.preview" aria-label="Preview message" title="Preview message">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
       </button></div>
@@ -628,7 +688,7 @@ function renderWorkspace() {
       document.getElementById('nt2-msg').hidden = true;
     }).catch(() => { /* The plain-text editor remains available. */ });
   if (NT.createdTicket) for (const node of container.querySelectorAll('.nt-details input,.nt-details select,.nt-details button')) node.disabled = true;
-  if (NT.aiBusy || !can('tickets.reply')) for (const node of container.querySelectorAll('[data-action="nt.responses"], [data-action="nt.favourite"], [data-action="nt.ai"]')) node.disabled = true;
+  if (NT.aiBusy || !can('tickets.reply')) for (const node of container.querySelectorAll('[data-action="nt.responses"], [data-action="nt.macros"], [data-action="nt.favourite"], [data-action="nt.ai"]')) node.disabled = true;
   container.querySelector('.new-ticket-workspace').addEventListener('keydown', event => {
     // Keep app navigation shortcuts out of an unfinished conversation.
     event.stopPropagation();
@@ -652,7 +712,7 @@ async function aiWriting(verb) {
   const editor = document.getElementById('compose-new-ticket');
   if (!original.trim() && (verb !== 'draft' || !NT.subject.trim())) { showToast('Enter a subject or write a message first.', 'warn'); return; }
   NT.aiBusy = true;
-  document.querySelectorAll('[data-action="nt.ai"], [data-action="nt.responses"], [data-action="nt.favourite"], #nt2-send-btn, #nt2-draft-btn, #nt2-without-ai-btn').forEach(node => { node.disabled = true; });
+  document.querySelectorAll('[data-action="nt.ai"], [data-action="nt.responses"], [data-action="nt.macros"], [data-action="nt.favourite"], #nt2-send-btn, #nt2-draft-btn, #nt2-without-ai-btn').forEach(node => { node.disabled = true; });
   document.getElementById('nt-ai-status').textContent = 'Preparing suggestion…';
   try {
     const instruction = { draft: 'Draft a concise first customer-support message from the supplied subject and agent notes. Do not invent facts.', improve: 'Improve clarity without changing the meaning.', shorten: 'Shorten while preserving the meaning.', friendly: 'Make the tone warmer without changing the meaning.' }[verb];
@@ -706,7 +766,7 @@ function setBusy(on, label) {
   if (draft) draft.disabled = on;
   const manualSend = document.getElementById('nt2-without-ai-btn');
   if (manualSend) manualSend.disabled = on || NT.statusAfterSend;
-  document.querySelectorAll('#new-ticket-container button').forEach(el => { el.disabled = on || (el.dataset.action === 'nt.ai' && !can('tools.ai')) || (['nt.send','nt.sendWithoutAI','nt.ai','nt.responses','nt.favourite'].includes(el.dataset.action) && !can('tickets.reply')) || (el.dataset.action === 'nt.sendWithoutAI' && !!NT.statusAfterSend); });
+  document.querySelectorAll('#new-ticket-container button').forEach(el => { el.disabled = on || (el.dataset.action === 'nt.ai' && !can('tools.ai')) || (['nt.send','nt.sendWithoutAI','nt.ai','nt.responses','nt.macros','nt.favourite'].includes(el.dataset.action) && !can('tickets.reply')) || (el.dataset.action === 'nt.sendWithoutAI' && !!NT.statusAfterSend); });
   if (NT.createdTicket) document.querySelectorAll('#new-ticket-container .nt-details input, #new-ticket-container .nt-details select, #new-ticket-container .nt-details button').forEach(node => { node.disabled = true; });
   document.querySelectorAll('#new-ticket-container [data-action="nt.cancel"]')
     .forEach(el => {
@@ -1062,6 +1122,11 @@ registerActions({
   'nt.sendWithoutAI': () => { void confirmSend(true); },
   'nt.saveDraft': () => { void saveAsDraft(); },
   'nt.cancel': cancelWorkspace,
+  'nt.macros': () => {
+    if (!currentWorkspace() || NT.busy || NT.aiBusy || !visible('message') || !can('tickets.reply')) return;
+    const scope = NT.scope;
+    showApplyMacroModal('new-ticket', macro => { if (NT.scope === scope) return applyNewTicketMacro(macro); });
+  },
   'nt.responses': () => { if (currentWorkspace() && !NT.busy && !NT.aiBusy && visible('message') && can('tickets.reply')) showMacroPanel('new-ticket', insertResponse); },
   'nt.favourite': ds => { const template = CANNED_RESPONSES.find(t => templateKey(t) === ds.templateKey); if (template) void insertResponse(template); },
   'nt.ai': ds => { void aiWriting(ds.verb); },

@@ -48,7 +48,7 @@ mock.module('../web/js/core/api-client.js', () => ({
 }));
 const state = await import('../web/js/core/state.js');
 const {setCurrentTicket, setComposeTabValue} = state;
-await import('../web/js/tickets/macros.js');
+const { showApplyMacroModal } = await import('../web/js/tickets/macros.js');
 await import('../web/js/tags/index.js');
 
 beforeEach(() => {
@@ -106,6 +106,7 @@ for (const feature of ['tags', 'macros']) {
 test('macro steps run in order and record persisted usage only after successful changes', async () => {
   MACROS.push({ id: 'MAC-1', _uuid: 'uuid', actions: [{ kind: 'status', value: 'pending' }, { kind: 'tag', value: 'waiting' }] });
   TICKETS.push({ id: 'T1', status: 'open', tags: [] });
+  showApplyMacroModal('T1');
   await actions['macros.runAndClose']({ macroId: 'MAC-1', ticketId: 'T1' });
   expect(steps).toEqual(['status', 'tag']);
   expect(calls[0].path).toBe('/api/v1/macros/uuid/use');
@@ -116,6 +117,7 @@ test('a failed macro mutation stops later steps and usage accounting', async () 
   mutationFail = true;
   MACROS.push({ id: 'MAC-1', _uuid: 'uuid', actions: [{ kind: 'status', value: 'pending' }, { kind: 'tag', value: 'waiting' }] });
   TICKETS.push({ id: 'T1', status: 'open', tags: [] });
+  showApplyMacroModal('T1');
   await actions['macros.runAndClose']({ macroId: 'MAC-1', ticketId: 'T1' });
   expect(steps).toEqual(['status']); expect(calls).toHaveLength(0);
 });
@@ -124,6 +126,7 @@ test('a missing reply template stops the macro before any changes', async () => 
   CANNED_RESPONSES.length = 0;
   MACROS.push({ id: 'MAC-1', actions: [{ kind: 'status', value: 'pending' }, { kind: 'reply', templateId: 'deleted' }] });
   TICKETS.push({ id: 'T1', status: 'open', tags: [] });
+  showApplyMacroModal('T1');
   await actions['macros.runAndClose']({ macroId: 'MAC-1', ticketId: 'T1' });
   expect(steps).toHaveLength(0); expect(calls).toHaveLength(0);
 });
@@ -134,6 +137,7 @@ test('category steps apply before later steps and support clearing or an unchang
     MACROS.splice(0, MACROS.length, { id: 'MAC-1', actions: [{ kind: 'category', value }, { kind: 'tag', value: 'waiting' }] });
     if (!TICKETS.length) TICKETS.push({ id: 'T1', tags: [] });
     steps = [];
+    showApplyMacroModal('T1');
     await actions['macros.runAndClose']({ macroId: 'MAC-1', ticketId: 'T1' });
     expect(TICKETS[0].categoryKey).toBe(value);
     expect(steps).toEqual(['category', 'tag']);
@@ -145,10 +149,12 @@ test('unavailable categories or failed preflight prevent all macro mutations', a
   TICKETS.push({ id: 'T1', tags: [] });
   for (const choices of [[], [{key:'Payments', is_active:false}]]) {
     categoryChoices = choices;
+    showApplyMacroModal('T1');
     await actions['macros.runAndClose']({macroId:'MAC-1', ticketId:'T1'});
     expect(steps).toHaveLength(0);
   }
   fail = true;
+  showApplyMacroModal('T1');
   await actions['macros.runAndClose']({macroId:'MAC-1', ticketId:'T1'});
   expect(steps).toHaveLength(0);
 });
@@ -157,6 +163,7 @@ test('failed category saving stops later steps and usage', async () => {
   mutationFail = true;
   MACROS.push({ id:'MAC-1', _uuid:'uuid', actions:[{kind:'category',value:'Payments'},{kind:'tag',value:'waiting'}] });
   TICKETS.push({id:'T1', tags:[]});
+  showApplyMacroModal('T1');
   await actions['macros.runAndClose']({macroId:'MAC-1',ticketId:'T1'});
   expect(steps).toEqual(['category']); expect(calls).toHaveLength(0);
 });
@@ -174,7 +181,21 @@ test('macro reply confirmation waits for insertion and uses the reply tab', asyn
   CANNED_RESPONSES.splice(0,CANNED_RESPONSES.length,{id:'TPL-1',text:'Hello'});
   MACROS.push({id:'MAC-1',actions:[{kind:'reply',templateId:'TPL-1'}]});
   TICKETS.push({id:'T1',tags:[]}); setCurrentTicket('T1'); setComposeTabValue('note');
+  showApplyMacroModal('T1');
   await actions['macros.runAndClose']({macroId:'MAC-1',ticketId:'T1'});
   expect(state.COMPOSE_TAB).toBe('reply'); expect(toasts).toHaveLength(0);
   insertedCallback(); expect(toasts).toEqual(['Reply draft inserted. Review it before sending.']);
+});
+
+
+test('macro picker callbacks are single-use and scoped to the current workspace', async () => {
+  const macro = {id:'MAC-NEW',actions:[]}; MACROS.push(macro);
+  let applied = 0;
+  showApplyMacroModal('new-ticket', value => { expect(value).toBe(macro); applied++; });
+  await actions['macros.runAndClose']({macroId:'MAC-NEW',ticketId:'new-ticket'});
+  await actions['macros.runAndClose']({macroId:'MAC-NEW',ticketId:'new-ticket'});
+  expect(applied).toBe(1);
+  showApplyMacroModal('new-ticket', () => { applied++; }); workspace = 'another';
+  await actions['macros.runAndClose']({macroId:'MAC-NEW',ticketId:'new-ticket'});
+  expect(applied).toBe(1); expect(calls).toHaveLength(0);
 });

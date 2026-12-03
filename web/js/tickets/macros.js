@@ -279,7 +279,10 @@ async function bulkRunMacro(macroId) {
   renderPage('tickets');
 }
 
-export function showApplyMacroModal(ticketId) {
+let macroApplyTarget = null;
+
+export function showApplyMacroModal(ticketId, onApply = null) {
+  macroApplyTarget = { ticketId, onApply, workspace: getWorkspaceId(), jwt: getJwt() };
   if (MACROS.length === 0) {
     showModal('Apply macro', '<div style="color:var(--ink3);font-size:12px;text-align:center;padding:18px 0">No macros defined yet. Create one in <span class="link" data-action="macros.gotoManage">Config → Macros</span>.</div>', null, null);
     return;
@@ -531,7 +534,18 @@ registerChangeActions({
 
 registerActions({
   // Buttons support pointer and keyboard activation.
-  'macros.runAndClose': (ds) => { closeModal(); return runMacro(ds.macroId, ds.ticketId); },
+  'macros.runAndClose': (ds) => {
+    const target = macroApplyTarget;
+    macroApplyTarget = null;
+    closeModal();
+    if (!target || target.ticketId !== ds.ticketId || target.workspace !== getWorkspaceId() || target.jwt !== getJwt()) return;
+    if (target.onApply) {
+      const macro = MACROS.find(m => m.id === ds.macroId);
+      if (macro) return target.onApply(macro);
+      return;
+    }
+    return runMacro(ds.macroId, ds.ticketId);
+  },
 });
 
 registerInputActions({
