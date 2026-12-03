@@ -35,13 +35,15 @@ export async function appendTemplate(ticket, template) {
   const composeTab = COMPOSE_TAB;
   if (!host) return false;
   await mountComposer(ticket.id);
-  const active = () => host === document.getElementById('compose-' + ticket.id) && workspace === getWorkspaceId() && jwt === getJwt() && composeTab === COMPOSE_TAB;
+  const active = () => !!document.getElementById('compose-' + ticket.id) && workspace === getWorkspaceId() && jwt === getJwt() && composeTab === COMPOSE_TAB;
   if (!active()) return false;
   const content = resolveTemplate(template, ticket);
   const missing = unresolvedVariables(content.text).filter(key => !(ticket.pendingCreation && key.toLowerCase() === '{ticket}'));
   const valuesFromForm = () => Object.fromEntries(missing.map((key, i) => [key.slice(1, -1), document.getElementById('tailor-' + i).value.trim()]));
   {
-    showModal('Preview response', `<p>Check the customer details before inserting this response.${missing.length ? ' Fill in the missing fields below.' : ''}</p>${missing.map((key, i) => `<div class="form-row"><label class="form-label" for="tailor-${i}">${window.escHtml(key)}</label><input class="form-input" id="tailor-${i}" autocomplete="off" /></div>`).join('')}<div id="tailor-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--rule);padding:12px;border-radius:8px">${window.escHtml(content.text)}</div><p id="tailor-status" role="status"></p>`, () => {
+    let inserting = false;
+    showModal('Preview response', `<p>Check the customer details before inserting this response.${missing.length ? ' Fill in the missing fields below.' : ''}</p>${missing.map((key, i) => `<div class="form-row"><label class="form-label" for="tailor-${i}">${window.escHtml(key)}</label><input class="form-input" id="tailor-${i}" autocomplete="off" /></div>`).join('')}<div id="tailor-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--rule);padding:12px;border-radius:8px">${window.escHtml(content.text)}</div><p id="tailor-status" role="status"></p>`, async () => {
+      if (inserting) return;
       if (!active()) { closeModal(); return; }
       const values = valuesFromForm();
       if (Object.values(values).some(v => !v || unresolvedVariables(v).length)) {
@@ -53,9 +55,25 @@ export async function appendTemplate(ticket, template) {
         document.getElementById('tailor-status').textContent = 'This template has an unfilled field in its formatting or links. Edit the template before using it.';
         return;
       }
-      appendHtml(ticket.id, resolved.html, resolved.text);
-      document.getElementById('compose-' + ticket.id)?.dispatchEvent(new Event('input', { bubbles: true }));
-      closeModal();
+      const currentHost = document.getElementById('compose-' + ticket.id);
+      const currentPreview = document.getElementById('tailor-preview');
+      inserting = true;
+      try {
+        // A live refresh replaces the editor while the preview stays open.
+        await mountComposer(ticket.id);
+        if (currentPreview !== document.getElementById('tailor-preview')) return;
+        if (!active() || currentHost !== document.getElementById('compose-' + ticket.id)) {
+          document.getElementById('tailor-status').textContent = 'The ticket changed. Your fields are still here. Check the ticket, then try Insert response again.';
+          return;
+        }
+        appendHtml(ticket.id, resolved.html, resolved.text);
+        currentHost.dispatchEvent(new Event('input', { bubbles: true }));
+        closeModal();
+      } catch {
+        if (currentPreview === document.getElementById('tailor-preview')) {
+          document.getElementById('tailor-status').textContent = 'Could not finish inserting the response. Check the reply draft before trying again.';
+        }
+      } finally { inserting = false; }
     }, 'Insert response', true);
     missing.forEach((key, i) => document.getElementById('tailor-' + i)?.addEventListener('input', () => {
       document.getElementById('tailor-preview').textContent = resolveTemplate(template, ticket, valuesFromForm()).text;
@@ -67,7 +85,7 @@ export async function appendTemplate(ticket, template) {
       close.setAttribute('role', 'button'); close.setAttribute('aria-label', 'Close preview'); close.tabIndex = 0;
       modal.addEventListener('keydown', event => {
         if (event.key === 'Escape' || (event.target === close && ['Enter', ' '].includes(event.key))) {
-          event.preventDefault(); closeModal(); if (active()) host.focus(); return;
+          event.preventDefault(); closeModal(); if (active()) document.getElementById('compose-' + ticket.id).focus(); return;
         }
         if (event.key !== 'Tab') return;
         const nodes = [...modal.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')];
