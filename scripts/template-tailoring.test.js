@@ -120,3 +120,16 @@ test('editor mounting failures show feedback and allow retry', async () => {
   await confirm();
   expect(inserted.text).toBe('Hi Sam');
 });
+
+
+test('insertion callback only runs after successful insertion', async () => {
+  let confirmations = 0;
+  await appendTemplate(ticket, {text:'Game: {game}'}, () => { confirmations++; });
+  expect(confirmations).toBe(0);
+  await confirm(); expect(confirmations).toBe(0);
+  fields['tailor-0'].value = 'Example';
+  mount = () => { throw Error('Unavailable'); };
+  await confirm(); expect(confirmations).toBe(0);
+  mount = null;
+  await confirm(); expect(confirmations).toBe(1);
+});

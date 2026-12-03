@@ -13,6 +13,7 @@ const Action = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('priority'), value: z.enum(['urgent', 'high', 'normal', 'low']) }).strict(),
   z.object({ kind: z.literal('assign'), value: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('tag'), value: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/) }).strict(),
+  z.object({ kind: z.literal('category'), value: z.string().max(100).nullable() }).strict(),
   z.object({ kind: z.literal('reply'), templateId: z.string().uuid() }).strict(),
   z.object({ kind: z.literal('note'), text: z.string().trim().min(1).max(10000) }).strict(),
 ]);
@@ -40,6 +41,8 @@ async function referencesExist(sql: TransactionSql, workspaceId: string, actions
     if (choice.base_key === 'closed') return false;
   }
   const tags = [...new Set(actions.filter(a => a.kind === 'tag').map(a => a.value))];
+  const categories = [...new Set(actions.filter(a => a.kind === 'category').map(a => a.value).filter((key): key is string => Boolean(key)))];
+  if (categories.length && (await sql`select key from ticket_categories where workspace_id=${workspaceId} and is_active=true and key in ${sql(categories)}`).length !== categories.length) return false;
   if (tags.length && (await sql`select tag from tag_library where workspace_id=${workspaceId} and tag in ${sql(tags)}`).length !== tags.length) return false;
   const ids = [...new Set(actions.filter(a => a.kind === 'reply').map(a => a.templateId))];
   if (!ids.length) return true;
@@ -54,7 +57,7 @@ macros.post('/', async (c) => {
   if (!parsed.success) return c.json({ error: 'Invalid macro', issues: parsed.error.issues }, 400);
   const sql = getDb(), d = parsed.data, ws = c.get('workspaceId');
   return sql.begin(async sql => {
-    if (!await referencesExist(sql, ws, d.actions)) return c.json({ error: 'A tag, status or reply template is unavailable in this workspace.' }, 400);
+    if (!await referencesExist(sql, ws, d.actions)) return c.json({ error: 'A tag, category, status or reply template is unavailable in this workspace.' }, 400);
     const [row] = await sql`insert into workspace_macros (workspace_id, name, icon, description, actions)
       values (${ws}, ${d.name}, ${d.icon}, ${d.description}, ${sql.json(d.actions)}) returning ${sql.unsafe(columns)}`;
     return c.json({ macro: row }, 201);
@@ -72,7 +75,7 @@ macros.put('/:id', async (c) => {
     const [existing] = await sql`select id from workspace_macros
       where id=${c.req.param('id')} and workspace_id=${ws} and deleted_at is null`;
     if (!existing) return c.json({ error: 'Macro not found' }, 404);
-    if (!await referencesExist(sql, ws, d.actions)) return c.json({ error: 'A tag, status or reply template is unavailable in this workspace.' }, 400);
+    if (!await referencesExist(sql, ws, d.actions)) return c.json({ error: 'A tag, category, status or reply template is unavailable in this workspace.' }, 400);
     const [row] = await sql`update workspace_macros set name=${d.name}, icon=${d.icon}, description=${d.description},
       actions=${sql.json(d.actions)}, updated_at=now()
       where id=${c.req.param('id')} and workspace_id=${ws} and deleted_at is null returning ${sql.unsafe(columns)}`;

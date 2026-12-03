@@ -646,6 +646,9 @@ export function openTicket(id) {
                   <button type="button" class="btn btn-sm composer-tool" data-action="td.macroPanel" data-ticket-id="${window.escAttr(id)}" aria-label="Insert template" aria-keyshortcuts="Control+Shift+Space Meta+Shift+Space" title="Insert template (Ctrl/Cmd+Shift+Space)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>
                   </button>
+                  <button type="button" class="btn btn-sm composer-tool" data-action="td.macroModal" data-ticket-id="${window.escAttr(id)}" aria-label="Apply macro" title="Apply macro">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7z"/></svg>
+                  </button>
                   ${COMPOSE_TAB === 'reply' && t._uuid ? `<button type="button" class="btn btn-sm composer-tool" data-permission="tools.ai" data-action="td.aiAction" data-ticket-id="${window.escAttr(id)}" data-verb="similar" aria-label="Similar replies" title="Similar replies">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h14v11H8l-5 4zM10 17h6l5 4V10h-1"/></svg>
                   </button>${window.isAdmin() ? `<button type="button" class="btn btn-sm composer-tool" data-action="td.saveTemplate" data-ticket-id="${window.escAttr(id)}" aria-label="Save as template" title="Save as template">

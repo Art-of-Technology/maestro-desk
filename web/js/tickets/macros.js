@@ -25,20 +25,22 @@ import { statusChoice, selectedStatus, statusSelectOptions, loadStatusOptions, s
 // logTicketEvent is imported from core/activity-log.js since that's already
 // extracted.
 
-import { TAG_LIBRARY, AGENTS, CANNED_RESPONSES, MACROS, TICKETS, mapMacro } from '../core/data.js';
-import { CURRENT_TICKET, MACRO_FILTER_QUERY, SESSION, TICKET_SELECTED_IDS, setMacroFilterQuery } from '../core/state.js';
+import { CATEGORIES, TAG_LIBRARY, AGENTS, CANNED_RESPONSES, MACROS, TICKETS, mapMacro } from '../core/data.js';
+import { CURRENT_TICKET, MACRO_FILTER_QUERY, SESSION, TICKET_SELECTED_IDS, setMacroFilterQuery, setComposeTabValue } from '../core/state.js';
 import { renderPage } from '../core/router.js';
 import { logTicketEvent } from '../core/activity-log.js';
 import { showModal, closeModal } from '../core/modal.js';
 import { navTo } from '../core/keybindings.js';
 import { insertMacro, openTicket, onComposeInput, changeTicketStatus, changeTicketPriority, changeTicketAgent, addTicketTag } from './detail.js';
-import { apiPost, apiPut, apiDelete, getJwt, getWorkspaceId } from '../core/api-client.js';
+import { apiGet, apiPost, apiPut, apiDelete, getJwt, getWorkspaceId } from '../core/api-client.js';
+import { changeTicketCategory, ticketCategoryKey } from './category.js';
+import { showToast } from '../core/toast.js';
 import { appendTemplate } from './template-content.js';
 import { filterTemplates, templateCategories, templateCategory } from './template-search.js';
 import { templateFavourites, templateKey, favouriteButton, favouriteStatus, loadTemplateFavourites } from './template-favourites.js';
 import {
   registerActions, registerChangeActions,
-  registerMousedownActions, registerInputActions,
+  registerInputActions,
 } from '../core/event-delegation.js';
 
 export { MACROS } from '../core/data.js';
@@ -53,6 +55,7 @@ const MAC_ACTION_KINDS = [
   { kind:'priority', label:'Set priority',   hint:'urgent / high / normal / low' },
   { kind:'assign',   label:'Assign to',      hint:'agent name (or "unassign")' },
   { kind:'tag',      label:'Add tag',        hint:'choose an available tag' },
+  { kind:'category', label:'Set category', hint:'choose a ticket category' },
   { kind:'reply',    label:'Insert reply',   hint:'response template' },
   { kind:'note',     label:'Add internal note', hint:'note text' },
 ];
@@ -62,6 +65,7 @@ function macActionSummary(a) {
   if (a.kind === 'priority') return `→ priority <strong>${window.escHtml(a.value)}</strong>`;
   if (a.kind === 'assign')   return a.value === 'unassign' ? '→ unassign' : `→ assign to <strong>${window.escHtml(a.value)}</strong>`;
   if (a.kind === 'tag')      return `+ tag <strong>${window.escHtml(a.value)}</strong>`;
+  if (a.kind === 'category') return `→ category <strong>${window.escHtml(a.value ? CATEGORIES.find(c => c.key === a.value)?.label || a.value : 'Uncategorised')}</strong>`;
   if (a.kind === 'reply') {
     const tpl = CANNED_RESPONSES.find(r => (r._uuid || r.id) === a.templateId);
     return `+ reply <strong>${window.escHtml(tpl ? tpl.name : a.templateId)}</strong>`;
@@ -182,6 +186,18 @@ async function runMacro(macroId, ticketId) {
       alert('A ticket status is unavailable. Refresh statuses or edit this macro before applying it.'); return;
     }
   }
+  const categorySteps = (macro.actions || []).filter(a => a.kind === 'category');
+  if (categorySteps.length) {
+    let categories = CATEGORIES;
+    if (jwt) {
+      try { categories = (await apiGet('/api/v1/categories')).categories; }
+      catch { alert('Could not check ticket categories. Try applying the macro again.'); return; }
+      if (!active()) return;
+    }
+    if (!Array.isArray(categories) || categorySteps.some(a => a.value && !categories.some(c => c.key === a.value && c.is_active))) {
+      alert('A ticket category is unavailable. Edit the macro before applying it.'); return;
+    }
+  }
   const replies = [];
   for (const a of macro.actions || []) {
     if (!active()) return;
@@ -191,6 +207,7 @@ async function runMacro(macroId, ticketId) {
       if (a.value === 'unassign') await changeTicketAgent(ticketId, '');
       else if (a.value) await changeTicketAgent(ticketId, a.value);
     }
+    else if (a.kind === 'category') await changeTicketCategory(ticketId, a.value);
     else if (a.kind === 'tag' && a.value) await addTicketTag(ticketId, a.value);
     else if (a.kind === 'reply' && a.templateId) {
       const tpl = CANNED_RESPONSES.find(r => (r._uuid || r.id) === a.templateId);
@@ -217,6 +234,7 @@ async function runMacro(macroId, ticketId) {
     if (!active()) return;
     if (a.kind === 'status' && selectedStatus(t) !== a.value) return;
     if (a.kind === 'priority' && t.priority !== a.value) return;
+    if (a.kind === 'category' && ticketCategoryKey(t) !== (a.value || null)) return;
     if (a.kind === 'tag' && !t.tags?.includes(a.value)) return;
     if (a.kind === 'assign' && (t.agent || '') !== (a.value === 'unassign' ? '' : a.value)) return;
   }
@@ -233,13 +251,14 @@ async function runMacro(macroId, ticketId) {
   if (!active()) return;
   logTicketEvent(ticketId, 'system', `Macro applied: ${macro.name}`);
   if (CURRENT_TICKET === ticketId) {
+    if (replies.length) setComposeTabValue('reply');
     openTicket(ticketId);
     if (replies.length) {
       const combined = {
         text: replies.map(r => r.text || '').join('\n\n'),
         html: replies.map(r => r.html || `<p>${window.escHtml(r.text || '').replace(/\n/g, '<br>')}</p>`).join(''),
       };
-      if (await appendTemplate(t, combined)) onComposeInput(ticketId);
+      if (await appendTemplate(t, combined, () => showToast('Reply draft inserted. Review it before sending.', 'success'))) onComposeInput(ticketId);
     }
   }
 }
@@ -266,14 +285,14 @@ export function showApplyMacroModal(ticketId) {
     return;
   }
   const items = MACROS.map(m => `
-    <div data-mousedown-action="macros.runAndClose" data-macro-id="${window.escAttr(m.id)}" data-ticket-id="${window.escAttr(ticketId)}" style="padding:10px 12px;border:1px solid var(--rule);border-radius:var(--r);cursor:pointer;background:var(--off2);margin-bottom:6px;transition:all .15s" onmouseover="this.style.borderColor='var(--purple)';this.style.background='var(--purple-lt)'" onmouseout="this.style.borderColor='var(--rule)';this.style.background='var(--off2)'">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+    <button type="button" class="macro-item" data-action="macros.runAndClose" data-macro-id="${window.escAttr(m.id)}" data-ticket-id="${window.escAttr(ticketId)}" style="width:100%;text-align:left;padding:10px 12px;border:1px solid var(--rule);border-radius:var(--r);background:var(--off2);margin-bottom:6px">
+      <span style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
         <span style="font-size:14px">${window.escHtml(m.icon || '⚡')}</span>
         <span style="font-size:13px;font-weight:600;color:var(--ink)">${window.escHtml(m.name)}</span>
         <span style="margin-left:auto;font-family:'DM Mono',monospace;font-size:10px;color:var(--ink3)">${window.escHtml(m.id)}</span>
-      </div>
-      <div style="font-size:11px;color:var(--ink2);line-height:1.5">${(m.actions || []).map(macActionSummary).join('<span style="color:var(--ink3)"> · </span>')}</div>
-    </div>`).join('');
+      </span>
+      <span style="display:block;font-size:11px;color:var(--ink2);line-height:1.5">${(m.actions || []).map(macActionSummary).join('<span style="color:var(--ink3)"> · </span>')}</span>
+    </button>`).join('');
   showModal('Apply macro', `
     <div style="font-size:12px;color:var(--ink3);margin-bottom:12px;line-height:1.5">Each step runs in order. Reply text is staged in the composer for review before sending.</div>
     <div style="max-height:380px;overflow-y:auto">${items}</div>
@@ -285,6 +304,11 @@ function macStepRow(a, i) {
   const valueInput = (() => {
     if (a.kind === 'status') {
       return `<select class="form-input" data-mac-val="${i}">${statusSelectOptions(a.value, { excludeClosed: true })}</select>`;
+    }
+    if (a.kind === 'category') {
+      const choices = CATEGORIES.filter(c => c.is_active);
+      if (a.value && !choices.some(c => c.key === a.value)) choices.push({ key: a.value, label: (CATEGORIES.find(c => c.key === a.value)?.label || a.value) + ' (unavailable)', is_active: false });
+      return `<select class="form-input" data-mac-val="${i}"><option value="" ${!a.value ? 'selected' : ''}>Uncategorised</option>${choices.map(c => `<option value="${esc(c.key)}" ${a.value === c.key ? 'selected' : ''} ${!c.is_active ? 'disabled' : ''}>${window.escHtml(c.label)}</option>`).join('')}</select>`;
     }
     if (a.kind === 'priority') {
       return `<select class="form-input" data-mac-val="${i}">${['urgent','high','normal','low'].map(v=>`<option value="${v}" ${a.value===v?'selected':''}>${v}</option>`).join('')}</select>`;
@@ -334,6 +358,7 @@ function _macReadDraft() {
     const txtEl = row.querySelector(`[data-mac-text="${i}"]`);
     const valEl = row.querySelector(`[data-mac-val="${i}"]`);
     if (kind === 'reply') return { kind, templateId: tplEl?.value };
+    if (kind === 'category') return { kind, value: valEl?.value || null };
     if (kind === 'note')  return { kind, text: txtEl?.value };
     return { kind, value: valEl?.value };
   });
@@ -359,7 +384,7 @@ function macStepKindChange(i, newKind) {
   const draft = _macReadDraft();
   // Reset value when kind changes; pick a sensible default per kind so the row
   // doesn't render empty inputs.
-  const defaults = { status:'open', priority:'normal', assign:'unassign', tag:'', reply: CANNED_RESPONSES[0]?._uuid || CANNED_RESPONSES[0]?.id, note:'' };
+  const defaults = { status:'open', priority:'normal', assign:'unassign', tag:'', category:'', reply: CANNED_RESPONSES[0]?._uuid || CANNED_RESPONSES[0]?.id, note:'' };
   draft[i] = { kind: newKind };
   if (newKind === 'reply') draft[i].templateId = defaults.reply;
   else if (newKind === 'note') draft[i].text = '';
@@ -504,8 +529,8 @@ registerChangeActions({
   'macros.bulkRun':  (ds, el) => bulkRunMacro(el.value),
 });
 
-registerMousedownActions({
-  // apply-macro picker rows — mousedown so it fires before the modal dismiss
+registerActions({
+  // Buttons support pointer and keyboard activation.
   'macros.runAndClose': (ds) => { closeModal(); return runMacro(ds.macroId, ds.ticketId); },
 });
 
