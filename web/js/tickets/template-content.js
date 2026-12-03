@@ -61,11 +61,18 @@ export async function appendTemplate(ticket, template) {
       try {
         // A live refresh replaces the editor while the preview stays open.
         await mountComposer(ticket.id);
-        if (!active() || currentHost !== document.getElementById('compose-' + ticket.id)
-          || currentPreview !== document.getElementById('tailor-preview')) return;
+        if (currentPreview !== document.getElementById('tailor-preview')) return;
+        if (!active() || currentHost !== document.getElementById('compose-' + ticket.id)) {
+          document.getElementById('tailor-status').textContent = 'The ticket changed. Your fields are still here. Check the ticket, then try Insert response again.';
+          return;
+        }
         appendHtml(ticket.id, resolved.html, resolved.text);
         currentHost.dispatchEvent(new Event('input', { bubbles: true }));
         closeModal();
+      } catch {
+        if (currentPreview === document.getElementById('tailor-preview')) {
+          document.getElementById('tailor-status').textContent = 'Could not finish inserting the response. Check the reply draft before trying again.';
+        }
       } finally { inserting = false; }
     }, 'Insert response', true);
     missing.forEach((key, i) => document.getElementById('tailor-' + i)?.addEventListener('input', () => {

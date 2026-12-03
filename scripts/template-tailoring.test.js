@@ -81,6 +81,7 @@ test('a refresh during editor mounting keeps the preview available for retry', a
   mount = () => { host = { dispatchEvent() {} }; };
   await confirm();
   expect(inserted).toBeNull();
+  expect(status.textContent).toContain('Your fields are still here');
   mount = null;
   await confirm();
   expect(inserted.text).toBe('Hi Sam');
@@ -107,4 +108,15 @@ test('pending insertion stops if the preview closes or session changes while mou
     await confirm();
     expect(inserted).toBeNull();
   }
+});
+
+test('editor mounting failures show feedback and allow retry', async () => {
+  await appendTemplate(ticket, { text: 'Hi {name}' });
+  mount = () => { throw new Error('Editor failed'); };
+  await confirm();
+  expect(inserted).toBeNull();
+  expect(status.textContent).toContain('Check the reply draft before trying again');
+  mount = null;
+  await confirm();
+  expect(inserted.text).toBe('Hi Sam');
 });
