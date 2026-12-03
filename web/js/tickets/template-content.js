@@ -28,7 +28,7 @@ export function resolveTemplate(template, ticket, tailored = {}) {
   return { text: replace(template.text || ''), html };
 }
 
-export async function appendTemplate(ticket, template) {
+export async function appendTemplate(ticket, template, onInserted = null) {
   const host = document.getElementById('compose-' + ticket.id);
   const workspace = getWorkspaceId();
   const jwt = getJwt();
@@ -69,6 +69,7 @@ export async function appendTemplate(ticket, template) {
         appendHtml(ticket.id, resolved.html, resolved.text);
         currentHost.dispatchEvent(new Event('input', { bubbles: true }));
         closeModal();
+        onInserted?.();
       } catch {
         if (currentPreview === document.getElementById('tailor-preview')) {
           document.getElementById('tailor-status').textContent = 'Could not finish inserting the response. Check the reply draft before trying again.';

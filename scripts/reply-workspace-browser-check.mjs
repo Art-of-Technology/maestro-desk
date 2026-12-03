@@ -19,7 +19,7 @@ export default async function checkReplyWorkspace(page) {
   });
   await page.locator('[data-compose-launch][data-tab="reply"]').click();
   await page.locator('.ql-editor').fill('Keep this reply while resizing.');
-  check(await page.locator('.composer-tool').count() === 7, 'Shortcut icons were grouped or removed');
+  check(await page.locator('.composer-tool').count() === 8, 'Shortcut icons were grouped or removed');
   const original = await page.locator('.ql-editor').boundingBox();
   check(original.height > 220, 'Default email editor is still cramped');
   const separator = page.getByRole('separator', { name: 'Resize reply area' });

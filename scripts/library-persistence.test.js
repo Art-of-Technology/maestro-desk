@@ -1,9 +1,10 @@
 import { test, expect, mock, beforeEach } from 'bun:test';
-import { CANNED_RESPONSES, MACROS, TAG_LIBRARY, TICKETS } from '../web/js/core/data.js';
+import { CATEGORIES, CANNED_RESPONSES, MACROS, TAG_LIBRARY, TICKETS } from '../web/js/core/data.js';
+
 
 const actions = {}, changes = {};
 let confirm, workspace = 'a', fail = false, release, calls, inputs;
-let mutationFail = false, steps = [];
+let mutationFail = false, steps = [], categoryChoices, insertedCallback, toasts, modalHtml;
 globalThis.window = { isAdmin: () => true, escHtml: String, escAttr: String };
 globalThis.alert = () => {};
 globalThis.localStorage = { getItem: () => null };
@@ -14,7 +15,7 @@ globalThis.document = {
 mock.module('../web/js/core/router.js', () => ({ renderPage() {} }));
 mock.module('../web/js/core/keybindings.js', () => ({ navTo() {} }));
 mock.module('../web/js/core/activity-log.js', () => ({ logTicketEvent() {} }));
-mock.module('../web/js/core/modal.js', () => ({ showModal: (_title, _html, cb) => { confirm = cb; }, closeModal() {} }));
+mock.module('../web/js/core/modal.js', () => ({ showModal: (_title, _html, cb) => { confirm = cb; modalHtml = _html; }, closeModal() {} }));
 mock.module('../web/js/core/event-delegation.js', () => ({
   registerActions: a => Object.assign(actions, a), registerChangeActions: a => Object.assign(changes, a),
   registerInputActions() {}, registerMousedownActions: a => Object.assign(actions, a),
@@ -24,10 +25,15 @@ mock.module('../web/js/tickets/detail.js', () => ({ insertMacro() {}, openTicket
   changeTicketPriority() {}, changeTicketAgent() {},
   async addTicketTag(id, value) { steps.push('tag'); TICKETS.find(t => t.id === id).tags.push(value); },
 }));
-mock.module('../web/js/tickets/template-content.js', () => ({ appendTemplate() {} }));
+mock.module('../web/js/tickets/category.js', () => ({
+  ticketCategoryKey: t => t.categoryKey || null,
+  async changeTicketCategory(id, value) { steps.push('category'); if (!mutationFail) TICKETS.find(t => t.id === id).categoryKey = value || null; },
+}));
+mock.module('../web/js/core/toast.js', () => ({ showToast: message => toasts.push(message) }));
+mock.module('../web/js/tickets/template-content.js', () => ({ appendTemplate(_ticket, _template, onInserted) { insertedCallback = onInserted; } }));
 mock.module('../web/js/core/api-client.js', () => ({
   getJwt: () => 'session', getWorkspaceId: () => workspace,
-  async apiGet() { return { statuses: ['open', 'pending', 'resolved'].map(key => ({ key, label: key, base_key: key, is_active: true, send_survey: key === 'resolved' })) }; },
+  async apiGet(path) { if (path.endsWith('/categories')) { if (fail) throw Error('Offline'); return {categories: categoryChoices}; } return { statuses: ['open', 'pending', 'resolved'].map(key => ({ key, label: key, base_key: key, is_active: true, send_survey: key === 'resolved' })) }; },
   async apiPost(path, body) {
     calls.push({ path, body });
     if (fail) throw new Error('Offline');
@@ -40,13 +46,17 @@ mock.module('../web/js/core/api-client.js', () => ({
   async apiPatch(path, body) { calls.push({ path, body }); return { tag: body }; },
   async apiDelete(path) { calls.push({ path }); },
 }));
+const state = await import('../web/js/core/state.js');
+const {setCurrentTicket, setComposeTabValue} = state;
 await import('../web/js/tickets/macros.js');
 await import('../web/js/tags/index.js');
 
 beforeEach(() => {
   MACROS.length = 0; TAG_LIBRARY.length = 0; TICKETS.length = 0;
   workspace = 'a'; fail = false; release = null; calls = [];
-  mutationFail = false; steps = [];
+  mutationFail = false; steps = []; toasts = []; insertedCallback = null; setCurrentTicket(null);
+  CATEGORIES.splice(0, CATEGORIES.length, { key: 'Payments', label: 'Payments', is_active: true });
+  categoryChoices = [...CATEGORIES];
   inputs = Object.fromEntries(Object.entries({ 'tag-name': 'Welcome Offer',
     'mac-name': 'Waiting', 'mac-icon': '⏸', 'mac-desc': 'Follow up', 'tag-error': '', 'mac-error': '', button: '',
   }).map(([key, value]) => [key, { value, isConnected: true, textContent: '', disabled: false }]));
@@ -116,4 +126,55 @@ test('a missing reply template stops the macro before any changes', async () => 
   TICKETS.push({ id: 'T1', status: 'open', tags: [] });
   await actions['macros.runAndClose']({ macroId: 'MAC-1', ticketId: 'T1' });
   expect(steps).toHaveLength(0); expect(calls).toHaveLength(0);
+});
+
+
+test('category steps apply before later steps and support clearing or an unchanged category', async () => {
+  for (const value of ['Payments', 'Payments', null]) {
+    MACROS.splice(0, MACROS.length, { id: 'MAC-1', actions: [{ kind: 'category', value }, { kind: 'tag', value: 'waiting' }] });
+    if (!TICKETS.length) TICKETS.push({ id: 'T1', tags: [] });
+    steps = [];
+    await actions['macros.runAndClose']({ macroId: 'MAC-1', ticketId: 'T1' });
+    expect(TICKETS[0].categoryKey).toBe(value);
+    expect(steps).toEqual(['category', 'tag']);
+  }
+});
+
+test('unavailable categories or failed preflight prevent all macro mutations', async () => {
+  MACROS.push({ id: 'MAC-1', actions: [{kind: 'tag', value: 'waiting'}, {kind: 'category', value: 'Payments'}] });
+  TICKETS.push({ id: 'T1', tags: [] });
+  for (const choices of [[], [{key:'Payments', is_active:false}]]) {
+    categoryChoices = choices;
+    await actions['macros.runAndClose']({macroId:'MAC-1', ticketId:'T1'});
+    expect(steps).toHaveLength(0);
+  }
+  fail = true;
+  await actions['macros.runAndClose']({macroId:'MAC-1', ticketId:'T1'});
+  expect(steps).toHaveLength(0);
+});
+
+test('failed category saving stops later steps and usage', async () => {
+  mutationFail = true;
+  MACROS.push({ id:'MAC-1', _uuid:'uuid', actions:[{kind:'category',value:'Payments'},{kind:'tag',value:'waiting'}] });
+  TICKETS.push({id:'T1', tags:[]});
+  await actions['macros.runAndClose']({macroId:'MAC-1',ticketId:'T1'});
+  expect(steps).toEqual(['category']); expect(calls).toHaveLength(0);
+});
+
+test('category choices round-trip through macro editing', async () => {
+  inputs['mac-steps'].querySelectorAll = () => [{dataset:{macStep:'0'},querySelector: selector => ({value: selector.includes('kind') ? 'category' : 'Payments'})}];
+  actions['macros.new'](); await confirm();
+  expect(calls[0].body.actions).toEqual([{kind:'category',value:'Payments'}]);
+  actions['macros.edit']({id:'MAC-1'});
+  expect(modalHtml).toContain('Set category'); expect(modalHtml).toContain('Uncategorised');
+  expect(modalHtml).toContain('value="Payments" selected');
+});
+
+test('macro reply confirmation waits for insertion and uses the reply tab', async () => {
+  CANNED_RESPONSES.splice(0,CANNED_RESPONSES.length,{id:'TPL-1',text:'Hello'});
+  MACROS.push({id:'MAC-1',actions:[{kind:'reply',templateId:'TPL-1'}]});
+  TICKETS.push({id:'T1',tags:[]}); setCurrentTicket('T1'); setComposeTabValue('note');
+  await actions['macros.runAndClose']({macroId:'MAC-1',ticketId:'T1'});
+  expect(state.COMPOSE_TAB).toBe('reply'); expect(toasts).toHaveLength(0);
+  insertedCallback(); expect(toasts).toEqual(['Reply draft inserted. Review it before sending.']);
 });

@@ -227,4 +227,26 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
     expect((await json(await request(0, 0, 'macros'))).macros).toHaveLength(0);
     expect((await request(0, 0, 'macros/' + macro.id + '/use', 'POST', {})).status).toBe(404);
   });
+  it('persists category steps and rejects inactive, unknown or foreign categories', async () => {
+    const key = 'MacroCategory' + Date.now();
+    await sql`insert into ticket_categories (workspace_id,key,label,is_active) values
+      (${workspaces[0]},${key},'Macro category',true),
+      (${workspaces[0]},${key + 'Inactive'},'Inactive',false),
+      (${workspaces[1]},${key + 'Foreign'},'Foreign',true)`;
+    const body = {name:'Category macro',actions:[{kind:'category',value:key}]};
+    const created = await request(0,0,'macros','POST',body);
+    expect(created.status).toBe(201);
+    const {macro} = await json(created);
+    expect(macro.actions).toEqual(body.actions);
+    for (const value of ['', key + 'Inactive',key + 'Foreign',key + 'Missing']) {
+      const invalid = {...body,actions:[{kind:'category',value}]};
+      expect((await request(0,0,'macros','POST',invalid)).status).toBe(400);
+      expect((await request(0,0,'macros/' + macro.id,'PUT',invalid)).status).toBe(400);
+    }
+    const cleared = await request(0,0,'macros/' + macro.id,'PUT',{...body,actions:[{kind:'category',value:null}]});
+    expect(cleared.status).toBe(200);
+    expect((await json(cleared)).macro.actions).toEqual([{kind:'category',value:null}]);
+    await request(0,0,'macros/' + macro.id,'DELETE');
+  });
+
 });

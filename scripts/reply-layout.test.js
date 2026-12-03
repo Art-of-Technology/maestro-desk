@@ -36,7 +36,7 @@ test('composer exposes the former Tools actions directly with accessible icon la
   const html = replyTools();
   expect(html).not.toContain('<details');
   const buttons = [...html.matchAll(/<button\b([^>]*composer-tool[^>]*)>/g)].map(match => match[1]);
-  expect(buttons).toHaveLength(7);
+  expect(buttons).toHaveLength(8);
   for (const button of buttons) {
     expect(button).toContain('type="button"');
     expect(button).toContain('data-ticket-id="TK-1"');
@@ -46,6 +46,7 @@ test('composer exposes the former Tools actions directly with accessible icon la
     if (label === 'Insert template') expect(button).toContain('aria-keyshortcuts="Control+Shift+Space Meta+Shift+Space"');
   }
   expect(html).toContain('data-action="td.macroPanel"');
+  expect(html).toContain('data-action="td.macroModal"');
   expect(html).toContain('data-verb="similar"');
   for (const token of ['name', 'ticket', 'brand', 'agent']) expect(html).toContain(`data-token="{${token}}"`);
 });
