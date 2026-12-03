@@ -13,7 +13,7 @@ const Action = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('priority'), value: z.enum(['urgent', 'high', 'normal', 'low']) }).strict(),
   z.object({ kind: z.literal('assign'), value: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('tag'), value: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/) }).strict(),
-  z.object({ kind: z.literal('category'), value: z.string().max(100).nullable() }).strict(),
+  z.object({ kind: z.literal('category'), value: z.string().min(1).max(100).nullable() }).strict(),
   z.object({ kind: z.literal('reply'), templateId: z.string().uuid() }).strict(),
   z.object({ kind: z.literal('note'), text: z.string().trim().min(1).max(10000) }).strict(),
 ]);

@@ -238,7 +238,7 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
     expect(created.status).toBe(201);
     const {macro} = await json(created);
     expect(macro.actions).toEqual(body.actions);
-    for (const value of [key + 'Inactive',key + 'Foreign',key + 'Missing']) {
+    for (const value of ['', key + 'Inactive',key + 'Foreign',key + 'Missing']) {
       const invalid = {...body,actions:[{kind:'category',value}]};
       expect((await request(0,0,'macros','POST',invalid)).status).toBe(400);
       expect((await request(0,0,'macros/' + macro.id,'PUT',invalid)).status).toBe(400);
