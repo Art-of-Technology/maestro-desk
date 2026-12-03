@@ -2,7 +2,7 @@
 export default async function checkWorkspaceApi(browser) {
   let checks = 0;
   const check = (ok, message) => { if (!ok) throw Error(message); checks++; };
-  for (const scenario of ['email-draft', 'email-send', 'email-failed', 'ai-email', 'busy-shortcut', 'hidden-message', 'empty-draft', 'rich-draft', 'draft-retry', 'send', 'create-failed', 'plain-fallback', 'loading-editor', 'restricted', 'scope-change', 'ai', 'ai-edited', 'ai-failed', 'ai-label', 'ai-rerender']) {
+  for (const scenario of ['macro-draft', 'email-draft', 'email-send', 'email-failed', 'ai-email', 'busy-shortcut', 'hidden-message', 'empty-draft', 'rich-draft', 'draft-retry', 'send', 'create-failed', 'plain-fallback', 'loading-editor', 'restricted', 'scope-change', 'ai', 'ai-edited', 'ai-failed', 'ai-label', 'ai-rerender']) {
     console.log('CHECK ticket workspace: ' + scenario);
     const context = await browser.newContext(), page = await context.newPage();
     const errors = [], requests = [], drafts = {};
@@ -27,6 +27,7 @@ export default async function checkWorkspaceApi(browser) {
         if (scenario === 'email-failed') { status = 503; json = { error: 'Synthetic contact failure' }; }
         else json = { customer: { id: customerId, display_id: 'M-EMAIL', first_name: '', last_name: '', email: body.email, emails: [{ value: body.email, is_primary: true }] } };
       }
+      else if (path.endsWith('/categories')) json = { categories: [{key:'general',label:'General',is_active:true}] };
       else if (path.endsWith('/channels/sending-inboxes')) json = { inboxes: [{ id: channelId, address: 'support@example.test' }] };
       else if (path.endsWith('/ticket-statuses')) json = { statuses: ['open','pending','resolved','escalated','closed'].map(key => ({ key, label: key, base_key: key, is_active: true, reasons: [], send_survey: key === 'resolved' })) };
       else if (path.endsWith('/tickets') && request.method() === 'POST') {
@@ -59,6 +60,11 @@ export default async function checkWorkspaceApi(browser) {
         const api = await import('/js/core/api-client.js'), data = await import('/js/core/data.js');
         api.setJwt('synthetic'); api.setWorkspaceId('33333333-3333-4333-8333-333333333333');
         Object.assign(data.CUSTOMERS[0], { _uuid: customerId, email: 'synthetic@example.test', preferredLanguage: 'English' });
+        if (scenario === 'macro-draft') {
+          data.TAG_LIBRARY.push({tag:'macro-test'});
+          data.CANNED_RESPONSES.push({id:'TPL-NEW',text:'Game: {game}. Reference {ticket}'});
+          data.MACROS.push({id:'MAC-NEW',name:'New ticket macro',actions:[{kind:'category',value:'general'},{kind:'tag',value:'macro-test'},{kind:'reply',templateId:'TPL-NEW'}]});
+        }
         data.CATEGORIES.push({ key: 'general', label: 'General', is_active: true });
         data.CHANNELS.push({ _uuid: channelId, id: 'CH-TEST', type: 'email', status: 'active', address: 'support@example.test' });
         (await import('/js/layouts/index.js')).getLayoutFields('ticket').find(f => f.key === 'message').required = true;
@@ -91,6 +97,7 @@ export default async function checkWorkspaceApi(browser) {
       const editor = scenario === 'plain-fallback' ? page.locator('textarea#compose-new-ticket') : page.locator('#compose-new-ticket .ql-editor');
       await editor.waitFor();
       if (scenario === 'restricted') {
+        check(await page.getByRole('button',{name:'Apply macro',exact:true}).isDisabled(), 'Create-only role cannot apply reply macros');
         check(await page.locator('#nt2-send-btn').isDisabled(), 'Create-only role cannot send');
         check(await editor.getAttribute('contenteditable') === 'false', 'Create-only role cannot write a reply');
         check(await page.locator('#nt2-files').count() === 0, 'Create-only role cannot attach');
@@ -138,6 +145,14 @@ export default async function checkWorkspaceApi(browser) {
         check(await page.locator('.new-ticket-workspace').count() === 0 && creates === 0, 'Changing workspace clears unsubmitted customer content');
         continue;
       }
+      if (scenario === 'macro-draft') {
+        await page.getByRole('button',{name:'Apply macro',exact:true}).click();
+        await page.getByRole('button',{name:/New ticket macro/}).click();
+        await page.getByLabel('{game}',{exact:true}).fill('Example game');
+        await page.getByRole('button',{name:'Insert response',exact:true}).click();
+        await page.getByText('Reply draft inserted. Review it before sending.',{exact:true}).waitFor();
+        check(creates === 0 && messages === 0,'Applying a macro must not create a ticket or send a message');
+      }
       check(creates === 0, 'Typing never creates a ticket');
       await page.locator(['send','email-send'].includes(scenario) ? '#nt2-without-ai-btn' : '#nt2-draft-btn').click();
       if (scenario === 'busy-shortcut') {
@@ -166,6 +181,11 @@ export default async function checkWorkspaceApi(browser) {
         check(requests.filter(r => r.path.endsWith('/from-email')).length === 1, 'Save/send resolves the contact once');
         const sent = requests.find(r => r.path.endsWith('/messages') && r.method === 'POST');
         check((sent ? sent.body.email_recipients.to : drafts.reply.recipients.to)[0] === 'new@example.test', 'Saved and sent recipient stays the entered email');
+      }
+      if (scenario === 'macro-draft') {
+        check(row.category_key === 'general','Macro category is persisted');
+        check(requests.some(r=>r.path.endsWith('/tags') && r.body?.tag==='macro-test'),'Macro tag is persisted');
+        check(drafts.reply.body.includes('Example game'),'Tailored macro reply is persisted');
       }
       check(creates === 1, 'Explicit save/send creates exactly one ticket, including retries');
       check(messages === (['send','email-send'].includes(scenario) ? 1 : 0), 'Saving a draft never emails');
