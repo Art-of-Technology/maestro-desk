@@ -12,5 +12,8 @@
     "security-audit-failure-46826045725": "2026-12-02T06:37:23.123Z",
     "security-audit-failure-47051561510": "2026-12-03T06:38:56.517Z"
   },
-  "pending": null
+  "pending": {
+    "name": "security-audit-recovery-47051561510",
+    "startedAt": "2026-12-04T06:27:30.786Z"
+  }
 }
