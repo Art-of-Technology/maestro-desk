@@ -69,7 +69,7 @@ test('send failure preserves draft cleanup and only opens the connection dialog 
         showSendConnectionError: () => calls.push('dialog'), alert: () => calls.push('alert'),
       });
       expect(result).toBe(false);
-      expect(calls).toEqual(['finish', 'refresh', ...(current ? [status === 0 ? 'dialog' : 'alert'] : [])]);
+      expect(calls).toEqual(['finish', 'refresh', current && status === 0 ? 'dialog' : 'alert']);
     }
   }
 });

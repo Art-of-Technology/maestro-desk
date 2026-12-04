@@ -1471,10 +1471,8 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
     } catch (err) {
       if (sentDraft) { try { finishDraftSend(id, tab, sentDraft); } catch { /* Preserve the original send error. */ } }
       void refreshPersonalDraft(id, tab);
-      if (scope === getWorkspaceId() && jwt === getJwt() && CURRENT_TICKET === id) {
-        if (err?.status === 0) showSendConnectionError();
-        else alert(`Couldn't send: ${err?.message || err}`);
-      }
+      if (err?.status === 0 && scope === getWorkspaceId() && jwt === getJwt() && CURRENT_TICKET === id) showSendConnectionError();
+      else alert(`Couldn't send: ${err?.message || err}`);
       return false;
     }
     // Public replies are emailed to the customer; surface the outcome. Internal
