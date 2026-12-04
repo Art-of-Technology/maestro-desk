@@ -88,6 +88,7 @@ import {
   refreshTicketKbSuggestions,
 } from '../kb-integration/index.js';
 import { showModal, closeModal, showDangerConfirm } from '../core/modal.js';
+import { showSendConnectionError } from './send-connection.js';
 import { ticketCSATBlock, notifySurveyResult } from './csat.js';
 import { showCloseTickets, markTicketsSpam, closureDetails, unmarkSpamContact } from './closure.js';
 import { closeReminder, clearCloseReminder, loadCloseReminder, dismissCloseReminder } from './close-reminder.js';
@@ -1470,7 +1471,10 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
     } catch (err) {
       if (sentDraft) { try { finishDraftSend(id, tab, sentDraft); } catch { /* Preserve the original send error. */ } }
       void refreshPersonalDraft(id, tab);
-      alert(`Couldn't send: ${err?.message || err}`);
+      if (scope === getWorkspaceId() && jwt === getJwt() && CURRENT_TICKET === id) {
+        if (err?.status === 0) showSendConnectionError();
+        else alert(`Couldn't send: ${err?.message || err}`);
+      }
       return false;
     }
     // Public replies are emailed to the customer; surface the outcome. Internal

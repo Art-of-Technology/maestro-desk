@@ -46,6 +46,9 @@ jobs:
       - name: Deployment hostname isolation
         run: bun test scripts/api-base.test.js
 
+      - name: Send connection diagnostics
+        run: bun test scripts/send-connection.test.js
+
       - name: Permission matrix save and new-role flow
         run: |
           bun test scripts/role-permissions.test.js
