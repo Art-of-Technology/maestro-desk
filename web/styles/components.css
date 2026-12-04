@@ -325,3 +325,13 @@ textarea.form-input{resize:vertical;min-height:72px;border-radius:var(--r2)}
 .copy-value{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:28px;height:28px;margin-left:4px;padding:4px;border:0;border-radius:4px;background:transparent;color:var(--ink3);cursor:pointer;flex-shrink:0}
 .copy-value:hover{background:var(--off);color:var(--ink)}
 .copy-value:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+/* Ticket import uses the standard modal and keeps wide previews scrollable. */
+.ticket-import{display:grid;gap:12px}
+.ticket-import .btn,.ticket-import .form-input{min-height:44px}
+.ticket-import-preview{overflow:auto;max-height:40vh}
+.ticket-import-preview table{width:100%;min-width:560px;border-collapse:collapse;font-size:12px}
+.ticket-import-preview th,.ticket-import-preview td{text-align:left;padding:8px;vertical-align:top;border-bottom:1px solid var(--rule2);overflow-wrap:anywhere;min-width:100px}
+.ticket-import-preview th:first-child,.ticket-import-preview td:first-child{min-width:40px;white-space:nowrap}
+.ticket-import-preview caption{text-align:left;padding:8px;font-weight:600}
+.ticket-import-preview summary,.ticket-import-preview a{min-height:44px;display:inline-flex;align-items:center}
+@container(max-width:520px){.ticket-work-page>.topbar{height:auto;flex-wrap:wrap;padding-block:12px}.ticket-work-page>.topbar .tb-title{flex-basis:100%}}
