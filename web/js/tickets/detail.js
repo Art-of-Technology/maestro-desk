@@ -1400,7 +1400,8 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
       replyLanguage = res.replyLanguage;
       original = translatedTo ? txt : null;
     } catch (error) {
-      showToast(error?.message || 'Could not translate the reply. Your draft has been kept.', 'error');
+      if (error?.status === 0 && scope === getWorkspaceId() && jwt === getJwt() && CURRENT_TICKET === id) showSendConnectionError({ beforeSend: true });
+      else showToast(error?.message || 'Could not translate the reply. Your draft has been kept.', 'error');
       return false;
     } finally {
       setAiThinking(false);

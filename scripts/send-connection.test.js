@@ -73,3 +73,63 @@ test('send failure preserves draft cleanup and only opens the connection dialog 
     }
   }
 });
+
+test('preparation connection failures offer a check without sending or clearing the draft', async () => {
+  const detail = readFileSync(new URL('../web/js/tickets/detail.js', import.meta.url), 'utf8');
+  const send = detail.slice(detail.indexOf('async function sendCompose('), detail.indexOf('// Map the server'));
+  for (const scenario of ['offline', 'server', 'validation', 'ticket', 'workspace', 'session']) {
+    const notices = [], thinking = [];
+    const context = {
+      TICKETS: [{ id: 'T1', _uuid: 'ticket', replyRecipients: {} }], CURRENT_TICKET: 'T1', COMPOSE_TAB: 'reply',
+      document: { getElementById: id => id === 'compose-T1' ? {} : null },
+      getPlainText: () => 'Hello', getHtml: () => '<p>Hello</p>', isComposerEmpty: () => false,
+      getWorkspaceId: () => 'workspace', getJwt: () => 'session',
+      attachmentsUploading: () => false, pendingAttachmentIds: () => ['attachment'],
+      replyRecipientPayload: () => ({ to: ['customer@example.test'], cc: [] }),
+      latestCustomerText: () => ({ text: 'Question' }), confirmIfOthersComposing: async () => true,
+      setAiThinking: value => thinking.push(value),
+      prepareCustomerReply: async () => {
+        if (scenario === 'ticket') context.CURRENT_TICKET = 'T2';
+        if (scenario === 'workspace') context.getWorkspaceId = () => 'other';
+        if (scenario === 'session') context.getJwt = () => 'other';
+        throw Object.assign(new Error('Preparation failed'), { status: scenario === 'server' ? 503 : scenario === 'validation' ? undefined : 0 });
+      },
+      showSendConnectionError: options => notices.push(options),
+      showToast: message => notices.push(message),
+      apiPost: () => { throw Error('Must not send'); },
+      prepareDraftSend: () => { throw Error('Must not consume the draft'); },
+      clearComposer: () => { throw Error('Must not clear the draft'); },
+    };
+    const result = await runInNewContext(send + "sendCompose('T1')", context);
+    expect(result).toBe(false);
+    expect(thinking).toEqual([true, false]);
+    expect(notices).toEqual(scenario === 'offline' ? [{ beforeSend: true }] : ['Preparation failed']);
+  }
+});
+
+test('connection dialog distinguishes preparation failure from an uncertain send and only probes on click', async () => {
+  for (const beforeSend of [true, false]) {
+    let title, body, confirm;
+    const requests = [], attributes = {};
+    const button = { style: {}, focus() {} };
+    const modal = {
+      setAttribute: (key, value) => { attributes[key] = value; },
+      querySelector: () => button, querySelectorAll: () => [button],
+      parentElement: { addEventListener() {} }, addEventListener() {},
+    };
+    const result = { closest: () => modal, isConnected: true, replaceChildren() {} };
+    runInNewContext(source + `\nshowSendConnectionError(${beforeSend ? '{ beforeSend: true }' : ''})`, {
+      document: { activeElement: null, getElementById: () => result, createElement: () => ({}) },
+      showModal: (heading, html, callback) => { title = heading; body = html; confirm = callback; },
+      apiGet: async path => { requests.push(path); return { ok: true, db: 'postgres' }; },
+      AbortController, setTimeout, clearTimeout,
+    });
+    expect(title).toBe(beforeSend ? 'Reply not sent' : 'Sending could not be confirmed');
+    expect(attributes['aria-label']).toBe(title);
+    expect(body).toContain(beforeSend ? 'Your reply was not sent and your draft has been kept.' : 'Check the ticket history before sending again');
+    expect(requests).toEqual([]);
+    await confirm();
+    expect(requests).toEqual(['/api/v1/health', '/api/v1/health/ready']);
+    expect(button.disabled).toBe(false);
+  }
+});
