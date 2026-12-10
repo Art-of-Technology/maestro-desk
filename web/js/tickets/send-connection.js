@@ -24,12 +24,15 @@ export async function checkSendConnection() {
   } finally { clearTimeout(timer); }
 }
 
-export function showSendConnectionError() {
+export function showSendConnectionError({ beforeSend = false } = {}) {
   const previousFocus = document.activeElement;
   let busy = false;
-  showModal('Sending could not be confirmed', `
+  const title = beforeSend ? 'Reply not sent' : 'Sending could not be confirmed';
+  showModal(title, `
     <div style="display:grid;gap:12px">
-    <p>Respovia could not confirm the send because the connection failed. Check the ticket history before sending again to avoid a duplicate.</p>
+    <p>${beforeSend
+      ? 'The connection failed while preparing your reply. Your reply was not sent and your draft has been kept.'
+      : 'Respovia could not confirm the send because the connection failed. Check the ticket history before sending again to avoid a duplicate.'}</p>
     <p>This check tests the API and database connection. It does not confirm message delivery.</p>
     <div id="send-connection-result" role="status" aria-live="polite" aria-atomic="true" style="display:grid;gap:8px"></div>
     </div>`, async () => {
@@ -55,7 +58,7 @@ export function showSendConnectionError() {
   const button = modal.querySelector('[data-action="modal.confirm"]');
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', 'Sending could not be confirmed');
+  modal.setAttribute('aria-label', title);
   modal.querySelector('.modal-close').outerHTML = '<button type="button" class="modal-close" data-action="modal.close" aria-label="Close dialog" style="border:0;background:transparent;min-width:44px;min-height:44px">×</button>';
   modal.querySelector('.modal-foot [data-action="modal.close"]').textContent = 'Close';
   modal.querySelectorAll('button').forEach(control => { control.style.minHeight = '44px'; });
