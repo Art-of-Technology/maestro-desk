@@ -17,10 +17,8 @@
     "security-audit-failure-47765085586": "2026-12-07T06:36:38.171Z",
     "security-audit-failure-48002303256": "2026-12-08T06:27:10.918Z",
     "security-audit-failure-48244565297": "2026-12-09T06:33:02.272Z",
-    "security-audit-failure-48488239722": "2026-12-10T06:33:21.378Z"
+    "security-audit-failure-48488239722": "2026-12-10T06:33:21.378Z",
+    "security-audit-recovery-48488239722": "2026-12-11T06:32:51.190Z"
   },
-  "pending": {
-    "name": "security-audit-recovery-48488239722",
-    "startedAt": "2026-12-11T06:32:51.190Z"
-  }
+  "pending": null
 }
