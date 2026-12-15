@@ -28,6 +28,7 @@ export const GUIDE_STEPS = [
       'Open Tickets. Check Outstanding for work still needing attention, or Unassigned when your team asks you to pick up new work. The Inbox column shows where each ticket sits; select its heading to sort by inbox name.',
       'Use search and filters to narrow the list by agent, priority or category. Under More filters, use Inbox to choose a mailbox or find tickets with no inbox assigned. Remove the Inbox chip to show all inboxes again. Saved searches remember the inbox selection. Clear filters if a ticket seems to be missing; check Snoozed and the resolved or closed status views too.',
       'Check priority and SLA indicators before choosing a ticket. In an open ticket, choose Details, then SLA & timing. SLA shows response or resolution timing; follow your team’s order of work when something is overdue.',
+      'A new ticket can arrive with a category, a higher priority or tags already set by your brand’s triage rules, which look for keywords in the subject and first message. Correct them on the ticket if they are wrong, and tell your admin so the rule can be adjusted under Configuration → Triage Rules.',
       'Select a ticket to open its conversation. Check the assigned agent and any indicators that someone else is composing before starting a second reply.',
     ],
   },

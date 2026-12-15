@@ -2,7 +2,7 @@
 // Only route IDs belong here: never account details, search text or credentials.
 export const ROUTE_PAGES = new Set([
   'dashboard', 'tickets', 'customers', 'reports', 'agents', 'ai', 'kb', 'tags',
-  'roles', 'sla', 'business-hours', 'assignment-rules', 'csat', 'templates',
+  'roles', 'sla', 'business-hours', 'assignment-rules', 'triage-rules', 'csat', 'templates',
   'macros', 'ticket-templates', 'custom-fields', 'layouts', 'activity',
   'sla-breach', 'portal', 'search', 'channels', 'integrations', 'settings', 'config',
   'help', 'notifications', 'profile', 'god',

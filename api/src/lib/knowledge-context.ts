@@ -8,25 +8,15 @@ const regionCodes = new Map(Array.from({ length: 26 * 26 }, (_, i) => {
   const code = String.fromCharCode(65 + Math.floor(i / 26), 65 + i % 26);
   return [regionNames.of(code)!.toUpperCase(), code] as const;
 }).filter(([, code]) => !['AN','BU','CS','DD','DY','FX','HV','NH','RH','SU','TP','UK','VD','YD','YU','ZR'].includes(code)));
+/** One spelling per market: "Canada" and "CA" are the same market, as are "UK" and "GB". */
+export function marketCode(market: string) {
+  const name = market.trim().toUpperCase();
+  return name === 'UK' ? 'GB' : regionCodes.get(name) ?? name;
+}
 export function knowledgeTerms(query: string) {
   return [...new Set((query.toLowerCase().match(/[\p{L}\p{N}]{3,40}/gu) || []).filter(t => !STOP.has(t)))].slice(0, 40);
 }
 
-// A small relevance-ranked candidate set replaces the portal's full-library
-// prompt. Game URLs remain individual searchable articles behind grouped cards.
-export async function suggestedKnowledgeArticles(workspaceId: string, query: string) {
-  const terms = knowledgeTerms(query.slice(0, 4000)).join(' | ');
-  if (!terms) return [];
-  const sql = getDb();
-  return sql<{ id: string; display_id: string; title: string; category: string | null; body: string }[]>`
-    select id,display_id,title,category,left(body,600) as body
-    from kb_articles
-    where workspace_id=${workspaceId} and status='published'
-      and search_document @@ to_tsquery('simple',${terms})
-    order by ts_rank(to_tsvector('simple',title),to_tsquery('simple',${terms})) desc,
-      ts_rank(search_document,to_tsquery('simple',${terms})) desc,updated_at desc,id
-    limit 12`;
-}
 export function selectKnowledgePassages(body: string, query: string, limit = 6000) {
   const terms = knowledgeTerms(query);
   const parts = body.split(/(?=^## )/m).flatMap((section) => {

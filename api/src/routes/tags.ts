@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { getDb } from '../lib/db.js';
+import { retagTriageRules } from '../lib/triage-rules-engine.js';
 import { requireWorkspaceAdmin } from '../lib/authz.js';
 
 // Migration to Neon — Step 3. Member-level, workspace-scoped via getDb().
@@ -88,6 +89,7 @@ tags.patch('/:tag', async (c) => {
         for (const table of ['ticket_tags', 'ticket_ai_tags'] as const) {
           await tx`update ${tx(table)} set tag=${saved.tag} where workspace_id=${workspaceId} and tag=${tag}`;
         }
+        await retagTriageRules(tx, workspaceId, tag, saved.tag);
       }
       return saved;
     });
@@ -105,9 +107,13 @@ tags.delete('/:tag', async (c) => {
   const workspaceId = c.get('workspaceId');
   const tag = c.req.param('tag');
 
-  await sql`delete from ticket_tags    where workspace_id = ${workspaceId} and tag = ${tag}`;
-  await sql`delete from ticket_ai_tags where workspace_id = ${workspaceId} and tag = ${tag}`;
-  await sql`delete from tag_library    where workspace_id = ${workspaceId} and tag = ${tag}`;
+  // All or nothing: a rule must not keep a tag name that no longer exists.
+  await sql.begin(async tx => {
+    await tx`delete from ticket_tags    where workspace_id = ${workspaceId} and tag = ${tag}`;
+    await tx`delete from ticket_ai_tags where workspace_id = ${workspaceId} and tag = ${tag}`;
+    await tx`delete from tag_library    where workspace_id = ${workspaceId} and tag = ${tag}`;
+    await retagTriageRules(tx, workspaceId, tag, null);
+  });
   return new Response(null, { status: 204 });
 });
 
@@ -154,6 +160,8 @@ tags.post('/:tag/merge', async (c) => {
     await tx`update tag_merges set assignment_count=(select count(*) from tag_merge_assignments where merge_id=${merge.id})
       where workspace_id=${workspaceId} and id=${merge.id}`;
     await tx`delete from tag_library where workspace_id=${workspaceId} and tag=${source}`;
+    // Triage rules follow the merge. Undoing a merge does not move them back.
+    await retagTriageRules(tx, workspaceId, source, target);
     // A later merge into the same target makes earlier snapshots ambiguous.
     const [updatedTarget] = await tx`update tag_library set tag=tag where workspace_id=${workspaceId} and tag=${target} returning revision`;
     await tx`update tag_merges set target_revision=${updatedTarget.revision} where workspace_id=${workspaceId} and id=${merge.id}`;

@@ -4,7 +4,16 @@ export type ReplyTicket = { id: string; display_id: string; subject: string; bra
   jurisdiction: string | null; first_name: string; last_name: string; email: string | null;
   mobile: string | null; username: string | null; maestro_user_id: string | null; vip_tier: string | null };
 
-const STOP = new Set('the and for that this with have from your you can please help hello thanks thank would could about ticket reply customer'.split(' '));
+// Words that say nothing about the topic. Keyword overlap is the only
+// relevance check, so everyday words in the main customer languages must not
+// count as a match ("que" and "para" are in almost every Spanish message).
+const STOP = new Set(('the and for that this with have from your you can please help hello thanks thank would could about ticket reply customer '
+  + 'are was were has had not but they them their there here what when where which who why how any all some more very just also still been being will into out get got did does our its his her him she now yet than then too one two '
+  + 'que para por con una uno los las del como pero mas esta este esto estoy tengo tiene hola gracias favor porque cuando donde hace hago puedo quiero muy sin sus mis nos ser son fue hay '
+  + 'não nao uma com por mas como para dos das isso este esta estou tenho tem obrigado obrigada ola olá meu minha seu sua foi são sao pois quando onde '
+  + 'les des une est pas pour que qui dans sur avec mon mes vous nous mais comme bonjour merci suis ont ete été cette sont tout plus '
+  + 'der die das und ist nicht ich sie mit ein eine den dem auf fur für von mein meine habe hat wie aber auch noch bitte hallo danke sind wurde kann '
+  + 'che non per con una sono gli del della mio mia ciao grazie come anche questo questa perche perché ho ha').split(' '));
 export function replyTerms(text: string) {
   return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,40}/gu) || []).filter(t => !STOP.has(t)))].slice(0, 30);
 }
@@ -15,7 +24,10 @@ export function rankReplies<T extends { subject: string; question: string }>(que
   return rows.map(row => {
     const words = new Set(replyTerms(`${row.subject} ${row.question}`));
     return { ...row, score: terms.filter(t => words.has(t)).length };
-  }).filter(row => row.score >= Math.max(2, Math.ceil(terms.length * 0.3)))
+  // A short question needs most of its words to match. A long message (with
+  // a signature or quoted history) shares only a few topic words with a past
+  // ticket on the same issue, so the bar stops rising at four.
+  }).filter(row => row.score >= Math.min(4, Math.max(2, Math.ceil(terms.length * 0.3))))
     .sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
@@ -55,15 +67,17 @@ export async function previousReplyMaterial(workspaceId: string, ticketId: strin
   return { ticket, query, messages: messages.reverse(), examples };
 }
 
+// `truncated`: the stored reply is longer than the excerpt held here, so the
+// excerpt must not be reused as a complete customer reply.
 export type ReplyExample = { id: string; title: string; question: string; reply: string;
-  questionId: string; replyId: string };
+  questionId: string; replyId: string; truncated?: boolean };
 type ReplyRow = { display_id: string; subject: string; question: string; reply: string;
-  question_id: string; reply_id: string; first_name: string; last_name: string;
+  question_id: string; reply_id: string; reply_truncated: boolean; first_name: string; last_name: string;
   email: string | null; mobile: string | null; username: string | null };
 function redactExample(r: ReplyRow): ReplyExample {
   return { id: r.display_id, title: genericDetails(r.subject, r, r.display_id).slice(0, 300),
     question: genericDetails(r.question, r, r.display_id), reply: genericDetails(r.reply, r, r.display_id),
-    questionId: r.question_id, replyId: r.reply_id };
+    questionId: r.question_id, replyId: r.reply_id, truncated: r.reply_truncated };
 }
 export function keywordExamples(query: string, examples: ReplyExample[]) {
   return rankReplies(query, examples.map(e => ({ ...e, subject: e.title })))
@@ -105,10 +119,10 @@ export async function searchReplyHistory(workspaceId: string, ticket: ReplyTicke
         select id,ticket_id,created_at,max(score) as score from hits group by id,ticket_id,created_at
       )
       select t.display_id,t.subject,t.first_name,t.last_name,t.email,t.mobile,t.username,
-        q.id as question_id,r.id as reply_id,left(q.body,2000) as question,r.body as reply
+        q.id as question_id,r.id as reply_id,left(q.body,2000) as question,r.body as reply,r.truncated as reply_truncated
       from distinct_hits h join eligible t on t.id=h.ticket_id
       join ticket_messages q on q.id=h.id and q.workspace_id=${workspaceId}
-      join lateral (select id,left(body,4000) as body from ticket_messages
+      join lateral (select id,left(body,4000) as body,char_length(body)>4000 as truncated from ticket_messages
         where workspace_id=${workspaceId} and ticket_id=t.id and role='agent' and cardinality(forwarded_from_ticket_ids)=0
           and deleted_at is null and merged_from_id is null and created_at>=q.created_at
         order by created_at,id limit 1) r on true
@@ -121,7 +135,8 @@ export async function revalidateReplyExamples(workspaceId: string, ticket: Reply
   if (!examples.length) return [];
   const sql = getDb();
   const rows = await sql<ReplyRow[]>`select t.display_id,t.subject,c.first_name,c.last_name,c.email,c.mobile,c.username,
-    q.id as question_id,r.id as reply_id,left(q.body,2000) as question,left(r.body,4000) as reply
+    q.id as question_id,r.id as reply_id,left(q.body,2000) as question,left(r.body,4000) as reply,
+    char_length(r.body)>4000 as reply_truncated
     from tickets t join customers c on c.id=t.customer_id and c.workspace_id=t.workspace_id
     join ticket_messages q on q.ticket_id=t.id and q.workspace_id=t.workspace_id
     join ticket_messages r on r.ticket_id=t.id and r.workspace_id=t.workspace_id

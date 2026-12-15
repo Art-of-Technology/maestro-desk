@@ -19,9 +19,11 @@ import { recordReplySuggestion } from '../lib/reply-feedback.js';
 import { replyFeedback } from './reply-feedback.js';
 import { aiCreditAlerts } from './ai-credit-alerts.js';
 import { ReplySource, CUSTOMER_REPLY_INSTRUCTIONS, CUSTOMER_REPLY_TOOL, parseCustomerReply } from '../lib/customer-reply.js';
-import { classifyLanguageDetection, SUPPORTED_LANGUAGES } from '../lib/language-detection.js';
+import { classifyLanguageDetection, detectLanguageLocal, SUPPORTED_LANGUAGES } from '../lib/language-detection.js';
 
 const MODELS = ['claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-opus-4-7'] as const;
+// Recorded in ai_usage_log for work the server does itself, at no cost.
+const BUILT_IN_MODEL = 'built-in';
 const Model = z.enum(MODELS);
 const RequestBody = z
   .object({
@@ -168,13 +170,29 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
       : !!ticketContext;
     if (!ticketExists) return c.json({ error: 'Ticket not found.' }, 404);
   }
-  const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!, userId) : null;
+  if (input.action === 'detect_language') {
+    // Built in: no provider call and no workspace credit, so detection cannot
+    // be stopped by billing. Only the outcome is recorded, never the text.
+    const started = Date.now();
+    const language = detectLanguageLocal(query);
+    const detection = classifyLanguageDetection(language);
+    await requireAvailableWorkspace(workspaceId, accessGeneration);
+    await requireTicketPrivacy(workspaceId, privacy);
+    await sql`
+      insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, duration_ms, outcome, failure_code)
+      values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${BUILT_IN_MODEL},
+        ${Date.now() - started}, ${detection.outcome}, ${detection.failureCode})
+    `;
+    return c.json({ text: language, model: BUILT_IN_MODEL, cost_micro: 0 });
+  }
+  const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!) : null;
   const previous = historical ? search : generic ? ticketContext : null;
   if ((historical || generic) && !previous) return c.json({ error: 'Ticket not found.' }, 404);
   if (historical && !previous!.examples.length) {
     const [workspace] = await sql`select ai_credits_micro from workspaces where id=${workspaceId}`;
-    return c.json({ text: '', internal: { references: [], notes: [...(search?.notes || []), 'No close matches were found in resolved or closed ticket history for this brand and market.'] }, examples: [],
-      cost_micro: search?.costMicro || 0, balance_micro: Number(workspace.ai_credits_micro) });
+    return c.json({ text: '', internal: { references: [], notes: [search?.changed ? 'This ticket changed while searching for similar replies. Try again.'
+      : 'No close matches were found in resolved or closed ticket history for this brand and market.'] }, examples: [],
+      cost_micro: 0, balance_micro: Number(workspace.ai_credits_micro) });
   }
   const tagLibrary = input.action === 'tag_suggestions' ? await sql`select tag from tag_library l where workspace_id=${workspaceId}
     and not exists (select 1 from ticket_tags t where t.workspace_id=${workspaceId} and t.ticket_id=${input.ticketId ?? null} and t.tag=l.tag) order by tag` : null;
@@ -240,12 +258,6 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     returning ai_credits_micro
   `;
   if (!reservation) {
-    if (input.action === 'detect_language') {
-      await sql`
-        insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, outcome, failure_code)
-        values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${input.model}, 'failure', 'insufficient_credit')
-      `;
-    }
     return c.json(
       {
         code: 'workspace_credit_insufficient',
@@ -276,16 +288,7 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
       { timeout: 45000, maxRetries: 0 },
     );
   } catch (err) {
-    await sql.begin(async tx => {
-      await tx`update workspaces set ai_credits_micro = ai_credits_micro + ${reserved}, ai_reserved_micro = ai_reserved_micro - ${reserved} where id = ${workspaceId}`;
-      if (input.action === 'detect_language') {
-        await tx`
-          insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, duration_ms, outcome, failure_code)
-          values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${input.model},
-            ${Date.now() - started}, 'failure', 'provider_error')
-        `;
-      }
-    });
+    await sql`update workspaces set ai_credits_micro = ai_credits_micro + ${reserved}, ai_reserved_micro = ai_reserved_micro - ${reserved} where id = ${workspaceId}`;
     if (err instanceof HTTPException) throw err;
     return c.json(
       {
@@ -308,7 +311,6 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     .filter((b) => b.type === 'text')
     .map((b) => b.text)
     .join('\n');
-  const detection = input.action === 'detect_language' ? classifyLanguageDetection(plainText) : null;
   // Settle and log together. If settlement fails, the reservation remains
   // debited; do not issue an unearned refund after a paid provider response.
   const balance = await sql.begin(async (tx) => {
@@ -319,10 +321,10 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     await tx`
       insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, input_tokens,
         cache_creation_input_tokens, cache_read_input_tokens, output_tokens,
-        cost_usd_micro, duration_ms, request_id, outcome, failure_code)
+        cost_usd_micro, duration_ms, request_id)
       values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${connectionCheck ? 'connection_check' : input.action}, ${input.model}, ${usage.input_tokens},
         ${usage.cache_creation_input_tokens}, ${usage.cache_read_input_tokens}, ${usage.output_tokens},
-        ${cost}, ${Date.now() - started}, ${response.id}, ${detection?.outcome ?? null}, ${detection?.failureCode ?? null})
+        ${cost}, ${Date.now() - started}, ${response.id})
     `;
     return Number(row.ai_credits_micro);
   });
@@ -339,18 +341,17 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     try {
       if (response.stop_reason === 'max_tokens') throw new Error('Truncated reply');
       const result = parseCustomerReply(tool?.type === 'tool_use' ? tool.input : undefined, replySources);
-      if (search?.notes.length) result.internal.notes = [...search.notes, ...result.internal.notes].slice(0, 10);
       if (generic) result.text = genericDetails(result.text, previous!.ticket, previous!.ticket.display_id);
       const suggestionId = !generic && input.ticketId && result.text.trim()
         ? await recordReplySuggestion(workspaceId, userId, input.ticketId, result.text, historical ? previous!.examples : [],
-          { context: input.replyContext, costMicro: cost + (search?.costMicro || 0), language: input.replyLanguage, review: result.internal, accessGeneration, privacy, privacyGeneration: privacyState.generation }).catch(() => null) : null;
+          { context: input.replyContext, costMicro: cost, language: input.replyLanguage, review: result.internal, accessGeneration, privacy, privacyGeneration: privacyState.generation }).catch(() => null) : null;
       const [stillCurrent] = await sql`select 1 from workspaces where id=${workspaceId} and privacy_generation=${privacyState.generation}::bigint
         and (${!!account}::boolean=false or ai_player_enrichment=true)`;
       if (!stillCurrent) return c.json({ error: 'Personal data changed during generation. Reload and try again.' }, 409);
       await requireTicketPrivacy(workspaceId, privacy);
       if (historical && (await revalidateReplyExamples(workspaceId, previous!.ticket, previous!.examples)).length !== previous!.examples.length)
         return c.json({ error: 'Source information changed during generation. Reload and try again.' }, 409);
-      return c.json({ ...result, ...(suggestionId ? { suggestionId } : {}), ...(historical ? { examples: previous!.examples.map(({ id, title, question, reply }) => ({ id, title, question, reply })) } : {}), model: input.model, cost_micro: cost + (search?.costMicro || 0), balance_micro: balance });
+      return c.json({ ...result, ...(suggestionId ? { suggestionId } : {}), ...(historical ? { examples: previous!.examples.map(({ id, title, question, reply }) => ({ id, title, question, reply })) } : {}), model: input.model, cost_micro: cost, balance_micro: balance });
     } catch {
       return c.json({ error: 'The reply could not be separated safely from internal notes. Try generating it again.' }, 502);
     }
