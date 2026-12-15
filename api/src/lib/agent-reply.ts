@@ -134,6 +134,7 @@ export async function sendAgentReplyEmail(args: {
         and deleted_at is null
         and (role = 'customer' or (role <> 'note' and cardinality(forwarded_from_ticket_ids) = 0
           and (external_message_id is not null
+            or email_metadata->>'status' = 'sent'
             or coalesce(email_metadata->>'delivery_state', '') in ('sending', 'unknown', 'sent'))))
       limit 1
     `;

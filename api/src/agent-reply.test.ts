@@ -131,6 +131,12 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
       values (${ctx.wsId},${unsure},'agent','Agent','Timed out',${sql.json({ status: 'saved', delivery_state: 'unknown' })})`;
     expect((await as(`/api/v1/tickets/${unsure}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Hello again' }) })).status).toBe(201);
     expect(lastBody.Subject).toBe('Re: Need help');
+    // Older rows may record only the sent status; the editor shows Reply for them too.
+    const statusOnly = await seedTicket(`AR-${RUN}-status-only`, { email: `status-only-${RUN}@acme.test` });
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body,email_metadata)
+      values (${ctx.wsId},${statusOnly},'agent','Agent','Earlier message',${sql.json({ status: 'sent' })})`;
+    expect((await as(`/api/v1/tickets/${statusOnly}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Follow-up' }) })).status).toBe(201);
+    expect(lastBody.Subject).toBe('Re: Need help');
     const inbound = await seedTicket(`AR-${RUN}-cust-first`, { email: `cust-first-${RUN}@acme.test` });
     await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body) values (${ctx.wsId},${inbound},'customer','Customer','Help me')`;
     expect((await as(`/api/v1/tickets/${inbound}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Hello' }) })).status).toBe(201);
