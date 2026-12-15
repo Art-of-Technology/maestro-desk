@@ -63,7 +63,9 @@ async function outcomeError(sql: ReturnType<typeof getDb>, workspaceId: string, 
   return null;
 }
 
-const nextDisplayId = () => `TR-${String(Math.floor(Math.random() * 900000 + 100000))}`;
+// Random, not a counter: with at most MAX_RULES per brand and 4 billion
+// values, a clash inside one brand is not a practical concern.
+const nextDisplayId = () => `TR-${crypto.randomUUID().slice(0, 8)}`;
 
 triageRules.get('/', async (c) => {
   const sql = getDb();
@@ -184,7 +186,10 @@ triageRules.patch('/:id', async (c) => {
     const [current] = await tx<Outcome[]>`select set_category_key, set_priority_key, add_tags from triage_rules
       where id = ${id} and workspace_id = ${workspaceId} for update`;
     if (!current) return { status: 404 as const, error: 'Triage rule not found' };
-    const problem = await outcomeError(tx as never, workspaceId, { ...current, ...changes } as Outcome, Object.keys(changes) as (keyof Outcome)[]);
+    // The editor sends every field, so "changed" means the value differs.
+    const changed = (['set_category_key', 'set_priority_key', 'add_tags'] as const)
+      .filter(key => key in changes && JSON.stringify(changes[key]) !== JSON.stringify(current[key]));
+    const problem = await outcomeError(tx as never, workspaceId, { ...current, ...changes } as Outcome, changed);
     if (problem) return { status: 400 as const, error: problem };
     const [row] = await tx`update triage_rules set ${tx(changes)} where id = ${id} and workspace_id = ${workspaceId} returning ${tx(COLUMNS)}`;
     return { row };

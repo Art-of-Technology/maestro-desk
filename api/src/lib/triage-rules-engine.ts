@@ -116,6 +116,24 @@ export async function triageNewTicket(sql: Sql, workspaceId: string,
   }
 }
 
+/**
+ * Keep rules in step when a tag is renamed or merged (`to` is the new name) or
+ * deleted (`to` is null). Without this a rule would silently stop adding it.
+ * Runs inside the caller's transaction.
+ */
+export async function retagTriageRules(sql: Sql, workspaceId: string, from: string, to: string | null) {
+  if (to === null) {
+    await sql`update triage_rules set add_tags = array_remove(add_tags, ${from})
+      where workspace_id = ${workspaceId} and ${from} = any(add_tags)`;
+    return;
+  }
+  await sql`update triage_rules set add_tags = (
+      select coalesce(array_agg(tag order by first_at), '{}') from (
+        select case when t = ${from} then ${to} else t end as tag, min(at) as first_at
+        from unnest(add_tags) with ordinality as u(t, at) group by 1) renamed)
+    where workspace_id = ${workspaceId} and ${from} = any(add_tags)`;
+}
+
 /** After the ticket exists: add the tags and count the matches. Best effort. */
 export async function recordTriageOutcome(sql: Sql, workspaceId: string, ticketId: string, outcome: TriageOutcome) {
   if (!outcome.ruleIds.length) return;

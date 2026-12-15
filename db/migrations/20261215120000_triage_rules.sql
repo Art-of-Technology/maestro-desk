@@ -17,9 +17,10 @@ create table triage_rules (
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   unique (workspace_id, display_id),
-  -- A rule must do something.
-  check (set_category_key is not null or set_priority_key is not null or cardinality(add_tags) > 0),
   -- Removing a category or priority keeps the rule but clears that outcome.
+  -- That can leave a rule that sets nothing, which simply does nothing; the
+  -- API requires an outcome when a rule is saved. (A CHECK here would make
+  -- deleting a category, or a whole brand, fail on such a rule.)
   foreign key (workspace_id, set_category_key) references ticket_categories (workspace_id, key)
     on update cascade on delete set null (set_category_key),
   foreign key (workspace_id, set_priority_key) references ticket_priorities (workspace_id, key)

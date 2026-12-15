@@ -77,7 +77,7 @@ export function renderTriageRules() {
         <button class="btn" data-action="triageRules.starter" ${ready ? '' : 'disabled'}>Add starter rules</button>
         <button class="btn btn-solid" data-action="triageRules.new" ${ready ? '' : 'disabled'}>New rule</button>
       </div></div>
-    <div class="report-note">When a new ticket arrives, these rules look for your keywords in its subject and first message. A matching rule can set the category (only if the ticket has none), raise the priority (never lower it) and add tags. Rules run from top to bottom; the first one that sets a category wins. No AI is used, so rules work without AI credit.</div>
+    <div class="report-note">When a new ticket arrives, these rules look for your keywords in its subject and first message. A matching rule can set the category (only if the ticket has none), raise the priority (never lower it) and add tags. Rules run from top to bottom; the first one that sets a category wins. No AI is used, so rules work without AI credit. For a ticket an agent creates by hand, only the subject is checked.</div>
     ${state.error ? `<p class="report-note" role="alert">${window.escHtml(state.error)} <button class="btn btn-sm" data-action="triageRules.reload">Try again</button></p>`
       : !ready ? '<p class="report-note" role="status">Loading triage rules…</p>'
       : `<div class="status-settings-table" tabindex="0" role="region" aria-label="Triage rules"><table class="tbl"><thead><tr>

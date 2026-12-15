@@ -154,13 +154,43 @@ describe('rule evaluation', () => {
     expect(await bad({ add_tags: ['payments'], workspace_id: other })).toBe(400);
     const rule = await createRule({ name: ' Payments ', keywords: ['Withdrawal', 'withdrawal ', 'cash  out'], add_tags: ['payments', 'payments'] });
     expect(rule).toMatchObject({ name: 'Payments', keywords: ['Withdrawal', 'cash out'], add_tags: ['payments'], status: 'active', position: 1 });
-    expect(rule.display_id).toMatch(/^TR-\d{6}$/);
+    expect(rule.display_id).toMatch(/^TR-[0-9a-f]{8}$/);
     // A rule must keep doing something, and a category switched off later can't be chosen.
     expect((await api('PATCH', `/triage-rules/${rule.id}`, { add_tags: [] })).status).toBe(400);
     await sql`update ticket_categories set is_active = false where workspace_id = ${ws} and key = 'Fraud'`;
     expect((await api('PATCH', `/triage-rules/${rule.id}`, { set_category_key: 'Fraud' })).status).toBe(400);
     expect((await api('PATCH', `/triage-rules/${rule.id}`, { status: 'inactive', set_priority_key: 'urgent' })).status).toBe(200);
     expect((await api('PATCH', `/triage-rules/not-a-uuid`, { status: 'inactive' })).status).toBe(404);
+  });
+
+  it('a rule can still be edited after its category is switched off, and survives its category or tag going away', async () => {
+    await sql`insert into ticket_categories (workspace_id, key, label) values (${ws}, 'TriageTemp', 'Temp') on conflict do nothing`;
+    await sql`insert into tag_library (workspace_id, tag, kind) values (${ws}, 'temp-a', 'manual'), (${ws}, 'temp-b', 'manual') on conflict do nothing`;
+    const rule = await createRule({ name: 'Temp', keywords: ['tempword'], set_category_key: 'TriageTemp', add_tags: ['temp-a', 'payments'] });
+    const only = await createRule({ name: 'Category only', keywords: ['tempword'], set_category_key: 'TriageTemp' });
+    // The editor sends every field; unchanged values are not re-validated.
+    await sql`update ticket_categories set is_active = false where workspace_id = ${ws} and key = 'TriageTemp'`;
+    const full = { name: 'Temp renamed', keywords: ['tempword'], set_category_key: 'TriageTemp', set_priority_key: null, add_tags: ['temp-a', 'payments'] };
+    expect((await api('PATCH', `/triage-rules/${rule.id}`, full)).status).toBe(200);
+    // Tag renamed, merged, then deleted: the rule follows each time.
+    const tagApi = (method: string, path: string, body?: unknown) => api(method, `/tags/${path}`, body);
+    expect((await tagApi('POST', 'temp-a/merge', { into: 'temp-b' })).status).toBeLessThan(300);
+    expect((await sql`select add_tags from triage_rules where id = ${rule.id}`)[0].add_tags).toEqual(['temp-b', 'payments']);
+    expect((await tagApi('DELETE', 'temp-b')).status).toBe(204);
+    expect((await sql`select add_tags from triage_rules where id = ${rule.id}`)[0].add_tags).toEqual(['payments']);
+    // Deleting the category clears it from both rules without failing.
+    await sql`delete from ticket_categories where workspace_id = ${ws} and key = 'TriageTemp'`;
+    const rows = await sql`select name, set_category_key from triage_rules where id in (${rule.id}, ${only.id}) order by name`;
+    expect(rows.map(r => [r.name, r.set_category_key])).toEqual([['Category only', null], ['Temp renamed', null]]);
+    // A rule left with nothing to set does nothing, and never blocks a ticket.
+    const created = await inbound({ workspaceId: ws, payload: email('tempword', 'tempword again') });
+    expect(await ticket(created.ticket_id)).toEqual({ priority: 'high', category: null, tags: ['payments'] });
+    // Deleting a whole brand with such a rule works.
+    const [scratch] = await sql`select provision_brand(${'triage-scratch-' + run}, ${'triage-scratch-' + run}) as id`;
+    await sql`insert into triage_rules (workspace_id, display_id, name, position, keywords, set_category_key)
+      values (${scratch.id}, 'TR-scratch', 'Category only', 1, ${['word']}, 'Payments')`;
+    await sql`delete from workspaces where id = ${scratch.id}`;
+    expect(await sql`select 1 from triage_rules where workspace_id = ${scratch.id}`).toHaveLength(0);
   });
 
   it('reorders the complete list only', async () => {
