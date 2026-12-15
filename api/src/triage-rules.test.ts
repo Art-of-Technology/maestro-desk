@@ -252,8 +252,16 @@ describe('rule evaluation', () => {
     const madeBody: any = await made.json();
     expect(await ticket(madeBody.ticket?.id ?? madeBody.id)).toEqual({ priority: 'urgent', category: 'Complaints', tags: ['legal', 'payments'] });
 
+    // Inbox message converted to a ticket by an agent.
+    const [message] = await sql`insert into inbox_messages (workspace_id, channel_id, received_at, from_email, from_name, subject, body)
+      select ${ws}, id, now(), ${`customer-${run}@cust.test`}, 'Customer', 'Withdrawal again', 'Still waiting'
+      from channels where workspace_id = ${ws} and display_id = 'TRIAGE-CHANNEL' returning id`;
+    const converted = await api('POST', `/inbox/${message.id}/convert`, {});
+    expect(converted.status).toBe(201);
+    expect(await ticket((await converted.json() as any).ticket.id)).toEqual({ priority: 'normal', category: 'Payments', tags: ['payments'] });
+
     const counts = await sql`select name, match_count from triage_rules where workspace_id = ${ws} order by position`;
-    expect(counts.map(r => [r.name, r.match_count])).toEqual([['Withdrawals', 3], ['Legal', 2], ['Calm', 2]]);
+    expect(counts.map(r => [r.name, r.match_count])).toEqual([['Withdrawals', 4], ['Legal', 2], ['Calm', 3]]);
     const [foreign] = await sql`select match_count from triage_rules where workspace_id = ${other}`;
     expect(foreign.match_count).toBe(0);
     expect(provider.mock.calls.filter((call: any[]) => JSON.stringify(call[0]).includes('triage_rule'))).toHaveLength(0);
