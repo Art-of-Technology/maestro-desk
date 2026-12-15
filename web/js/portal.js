@@ -430,8 +430,6 @@
             <a class="ai-sugg" href="#" data-id="${escHtml(a.id)}">
               <span class="kb-cat">${escHtml(a.category || 'Help')}</span>
               <span class="ai-sugg-title">${escHtml(a.title)}</span>
-              <span class="ai-sugg-conf">${Math.round(s.confidence)}%</span>
-              <div class="ai-sugg-reason">${escHtml(s.reason)}</div>
             </a>`;
         }).join('');
         document.getElementById('ai-list').innerHTML = html;
