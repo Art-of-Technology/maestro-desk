@@ -1,5 +1,6 @@
 import { HTTPException } from 'hono/http-exception';
 import { requirePermission } from '../lib/role-permissions.js';
+import { triageNewTicket, recordTriageOutcome } from '../lib/triage-rules-engine.js';
 import { ticketAssigneeScope } from '../lib/role-permissions.js';
 import { safeError } from '../lib/diagnostics.js';
 import { EmailRecipients, ticketReplyRecipients } from '../lib/email-recipients.js';
@@ -52,7 +53,6 @@ import { sniffImageMime } from '../lib/image-sniff.js';
 import { attachmentThumbnail } from '../lib/attachment-thumbnail.js';
 import { drainObjectDeletions, enqueueObjectDeletions } from '../lib/object-outbox.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
-import { triageNewTicket, recordTriageOutcome } from '../lib/triage-rules-engine.js';
 
 // Migration to Neon — Step 3 (tickets megabatch). All direct queries use
 // getDb() raw SQL, scoped by workspace_id (the auth middleware verifies
