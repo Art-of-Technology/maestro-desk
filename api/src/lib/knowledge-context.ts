@@ -8,6 +8,11 @@ const regionCodes = new Map(Array.from({ length: 26 * 26 }, (_, i) => {
   const code = String.fromCharCode(65 + Math.floor(i / 26), 65 + i % 26);
   return [regionNames.of(code)!.toUpperCase(), code] as const;
 }).filter(([, code]) => !['AN','BU','CS','DD','DY','FX','HV','NH','RH','SU','TP','UK','VD','YD','YU','ZR'].includes(code)));
+/** One spelling per market: "Canada" and "CA" are the same market, as are "UK" and "GB". */
+export function marketCode(market: string) {
+  const name = market.trim().toUpperCase();
+  return name === 'UK' ? 'GB' : regionCodes.get(name) ?? name;
+}
 export function knowledgeTerms(query: string) {
   return [...new Set((query.toLowerCase().match(/[\p{L}\p{N}]{3,40}/gu) || []).filter(t => !STOP.has(t)))].slice(0, 40);
 }

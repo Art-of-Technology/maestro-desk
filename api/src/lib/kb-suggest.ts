@@ -1,5 +1,5 @@
 import { getDb } from './db.js';
-import { knowledgeTerms } from './knowledge-context.js';
+import { knowledgeTerms, marketCode } from './knowledge-context.js';
 
 export interface KbSuggestion {
   article_id: string;
@@ -78,9 +78,10 @@ export async function suggestKbForQuestion(args: {
     )
     select display_id, markets from scored
     where matched >= ${Math.min(2, terms.length)}
-    order by matched + title_matched desc, rank desc, updated_at desc, id
-    limit 30`;
-  const markets = new Set(rows.flatMap(row => row.markets ?? []));
+    order by matched + title_matched desc, rank desc, updated_at desc, id`;
+  // Markets are counted across every scored match (at most MAX_CANDIDATES), not
+  // just the best few, so a lower-ranked article for another market still counts.
+  const markets = new Set(rows.flatMap(row => row.markets ?? []).map(marketCode));
   const usable = markets.size > 1 ? rows.filter(row => !row.markets?.length) : rows;
   return { suggestions: usable.slice(0, 3).map(row => ({ article_id: row.display_id })) };
 }

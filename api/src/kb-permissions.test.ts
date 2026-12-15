@@ -157,6 +157,11 @@ import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
       await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
         (${ws},'SUG-CA','[en-ca] Quasarfixture withdrawal limits','Canada only.','Payments · en-ca','published')`;
       expect(await ids(question)).toContain('SUG-CA');
+      // The same market spelled as a country name is still one market.
+      const [canada] = await sql`select id from kb_articles where workspace_id = ${ws} and display_id = 'SUG-CA'`;
+      await sql`insert into knowledge_sources (workspace_id,article_id,kind,title,locator,fingerprint,jurisdiction) values
+        (${ws},${canada.id},'url','Limits CA','https://example.test/limits-ca',${'sug-ca-' + ws},'Canada')`;
+      expect(await ids(question)).toContain('SUG-CA');
       // Several markets: which one applies is unknown, so none is suggested,
       // including an article where only one of its sources names a market.
       const [multi] = await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
@@ -166,6 +171,12 @@ import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
         (${ws},${multi.id},'url','Rules','https://example.test/rules',${'sug-any-' + ws},'')`;
       await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
         (${ws},'SUG-GB','[en-gb] Quasarfixture withdrawal limits','UK only.','Payments · en-gb','published')`;
+      expect(await ids(question)).toEqual(['SUG-TITLE', 'SUG-BODY']);
+      // Many strong matches for one market must not hide that another market
+      // also matched further down the list.
+      await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status)
+        select ${ws},'SUG-CA-' || n,'[en-ca] Quasarfixture withdrawal guide ' || n,'Quasarfixture withdrawal steps.','Payments · en-ca','published'
+        from generate_series(1,35) n`;
       expect(await ids(question)).toEqual(['SUG-TITLE', 'SUG-BODY']);
 
       // The public portal route returns the same ids and nothing else.
