@@ -19,9 +19,11 @@ import { recordReplySuggestion } from '../lib/reply-feedback.js';
 import { replyFeedback } from './reply-feedback.js';
 import { aiCreditAlerts } from './ai-credit-alerts.js';
 import { ReplySource, CUSTOMER_REPLY_INSTRUCTIONS, CUSTOMER_REPLY_TOOL, parseCustomerReply } from '../lib/customer-reply.js';
-import { classifyLanguageDetection, SUPPORTED_LANGUAGES } from '../lib/language-detection.js';
+import { classifyLanguageDetection, detectLanguageLocal, SUPPORTED_LANGUAGES } from '../lib/language-detection.js';
 
 const MODELS = ['claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-opus-4-7'] as const;
+// Recorded in ai_usage_log for work the server does itself, at no cost.
+const BUILT_IN_MODEL = 'built-in';
 const Model = z.enum(MODELS);
 const RequestBody = z
   .object({
@@ -168,6 +170,21 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
       : !!ticketContext;
     if (!ticketExists) return c.json({ error: 'Ticket not found.' }, 404);
   }
+  if (input.action === 'detect_language') {
+    // Built in: no provider call and no workspace credit, so detection cannot
+    // be stopped by billing. Only the outcome is recorded, never the text.
+    const started = Date.now();
+    const language = detectLanguageLocal(query);
+    const detection = classifyLanguageDetection(language);
+    await requireAvailableWorkspace(workspaceId, accessGeneration);
+    await requireTicketPrivacy(workspaceId, privacy);
+    await sql`
+      insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, duration_ms, outcome, failure_code)
+      values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${BUILT_IN_MODEL},
+        ${Date.now() - started}, ${detection.outcome}, ${detection.failureCode})
+    `;
+    return c.json({ text: language, model: BUILT_IN_MODEL, cost_micro: 0 });
+  }
   const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!) : null;
   const previous = historical ? search : generic ? ticketContext : null;
   if ((historical || generic) && !previous) return c.json({ error: 'Ticket not found.' }, 404);
@@ -240,12 +257,6 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     returning ai_credits_micro
   `;
   if (!reservation) {
-    if (input.action === 'detect_language') {
-      await sql`
-        insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, outcome, failure_code)
-        values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${input.model}, 'failure', 'insufficient_credit')
-      `;
-    }
     return c.json(
       {
         code: 'workspace_credit_insufficient',
@@ -276,16 +287,7 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
       { timeout: 45000, maxRetries: 0 },
     );
   } catch (err) {
-    await sql.begin(async tx => {
-      await tx`update workspaces set ai_credits_micro = ai_credits_micro + ${reserved}, ai_reserved_micro = ai_reserved_micro - ${reserved} where id = ${workspaceId}`;
-      if (input.action === 'detect_language') {
-        await tx`
-          insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, duration_ms, outcome, failure_code)
-          values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${input.model},
-            ${Date.now() - started}, 'failure', 'provider_error')
-        `;
-      }
-    });
+    await sql`update workspaces set ai_credits_micro = ai_credits_micro + ${reserved}, ai_reserved_micro = ai_reserved_micro - ${reserved} where id = ${workspaceId}`;
     if (err instanceof HTTPException) throw err;
     return c.json(
       {
@@ -308,7 +310,6 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     .filter((b) => b.type === 'text')
     .map((b) => b.text)
     .join('\n');
-  const detection = input.action === 'detect_language' ? classifyLanguageDetection(plainText) : null;
   // Settle and log together. If settlement fails, the reservation remains
   // debited; do not issue an unearned refund after a paid provider response.
   const balance = await sql.begin(async (tx) => {
@@ -319,10 +320,10 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     await tx`
       insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, input_tokens,
         cache_creation_input_tokens, cache_read_input_tokens, output_tokens,
-        cost_usd_micro, duration_ms, request_id, outcome, failure_code)
+        cost_usd_micro, duration_ms, request_id)
       values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${connectionCheck ? 'connection_check' : input.action}, ${input.model}, ${usage.input_tokens},
         ${usage.cache_creation_input_tokens}, ${usage.cache_read_input_tokens}, ${usage.output_tokens},
-        ${cost}, ${Date.now() - started}, ${response.id}, ${detection?.outcome ?? null}, ${detection?.failureCode ?? null})
+        ${cost}, ${Date.now() - started}, ${response.id})
     `;
     return Number(row.ai_credits_micro);
   });

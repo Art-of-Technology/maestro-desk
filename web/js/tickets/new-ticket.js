@@ -871,7 +871,8 @@ async function runCreate({ message, send, withoutAI = false, statusAfterSend = '
     if (send && message && !withoutAI) {
       const prepared = await prepareCustomerReply({ autoTranslateReplies: !!snapshot.replyLanguage,
         customerLanguageManual: !!snapshot.replyLanguage, detectedCustomerLang: snapshot.replyLanguage || null }, message, snapshot.messageHtml);
-      if (!prepared.replyLanguage) throw new Error('Choose a reply language before sending. Your draft has been kept.');
+      // "As written" with a message too short to judge is sent unlabelled.
+      if (!prepared.replyLanguage && snapshot.replyLanguage) throw new Error('Choose a reply language before sending. Your draft has been kept.');
       if (workspace !== getWorkspaceId() || jwt !== getJwt()) throw new Error('Your workspace or session changed. Reopen the ticket form before sending.');
       message = prepared.translation;
       snapshot.messageHtml = prepared.translationHtml || null;

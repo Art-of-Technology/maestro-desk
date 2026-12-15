@@ -1,9 +1,20 @@
 # AI setup
 
 Respovia uses the server's `ANTHROPIC_API_KEY` for drafts, summaries,
-translation, language detection, workspace chat, triage, sentiment and KB
-suggestions. Browser AI requests use the existing session and workspace
+translation, workspace chat, triage, sentiment and KB suggestions. Browser AI requests use the existing session and workspace
 headers. The browser does not receive the provider key.
+
+## Built-in features (no AI provider, no credit)
+
+- **Language detection** runs on the API server (`detectLanguageLocal` in
+  `api/src/lib/language-detection.ts`). It needs no provider key and no
+  workspace credit, so it keeps working when AI credit runs out. The browser
+  still calls `/api/v1/ai/messages` with `action: 'detect_language'`; the
+  server answers it directly and records only the outcome in `ai_usage_log`
+  (model `built-in`, cost 0) for the Insights reliability report.
+- Text too short to judge (a name, a greeting, a reference) and languages
+  outside the supported list return `Unknown`; the agent then chooses the
+  language. Malay is reported as Indonesian.
 
 ## Production setup
 
