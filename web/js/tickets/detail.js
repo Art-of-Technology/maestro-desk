@@ -39,6 +39,7 @@ import {
   initialiseReplyLanguage, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareCustomerReply, latestCustomerText,
 } from '../ai/translate.js';
 import { aiAction } from '../ai/reply.js';
+import { showPreviousReplies } from '../ai/previous-replies.js';
 import {
   ticketTotalMinutes, ticketBillableMinutes,
   removeTimeEntry, showLogTimeModal,
@@ -650,7 +651,7 @@ export function openTicket(id) {
                   <button type="button" class="btn btn-sm composer-tool" data-action="td.macroModal" data-ticket-id="${window.escAttr(id)}" aria-label="Apply macro" title="Apply macro">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7z"/></svg>
                   </button>
-                  ${COMPOSE_TAB === 'reply' && t._uuid ? `<button type="button" class="btn btn-sm composer-tool" data-permission="tools.ai" data-action="td.aiAction" data-ticket-id="${window.escAttr(id)}" data-verb="similar" aria-label="Similar replies" title="Similar replies">
+                  ${COMPOSE_TAB === 'reply' && t._uuid ? `<button type="button" class="btn btn-sm composer-tool" data-permission="tickets.view_all" data-action="td.similarReplies" data-ticket-id="${window.escAttr(id)}" aria-label="Similar replies" title="Similar replies">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h14v11H8l-5 4zM10 17h6l5 4V10h-1"/></svg>
                   </button>${window.isAdmin() ? `<button type="button" class="btn btn-sm composer-tool" data-action="td.saveTemplate" data-ticket-id="${window.escAttr(id)}" aria-label="Save as template" title="Save as template">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h9M14 3v5h5V3zM8 12h5M18 13v8M14 17h8"/></svg>
@@ -1682,6 +1683,7 @@ registerActions({
   'td.gdprModal':      (ds) => showGDPRModal(ds.ticketId),
   'td.toggleAIMenu':   (ds) => toggleAIMenu(ds.ticketId),
   'td.aiAction':       (ds) => aiAction(ds.ticketId, ds.verb),
+  'td.similarReplies': (ds) => showPreviousReplies(ds.ticketId),
   'td.unmarkSpam':     (ds) => unmarkSpamContact(TICKETS.find(t => t.id === ds.ticketId)?.customerId, () => { if (CURRENT_TICKET === ds.ticketId) openTicket(ds.ticketId); }),
   'td.loadSharedAiDraft': (ds) => { if(activateSharedAiDraft(ds.ticketId))openTicket(ds.ticketId); },
   'td.send':           (ds) => sendCompose(ds.ticketId),

@@ -168,13 +168,13 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
       : !!ticketContext;
     if (!ticketExists) return c.json({ error: 'Ticket not found.' }, 404);
   }
-  const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!, userId) : null;
+  const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!) : null;
   const previous = historical ? search : generic ? ticketContext : null;
   if ((historical || generic) && !previous) return c.json({ error: 'Ticket not found.' }, 404);
   if (historical && !previous!.examples.length) {
     const [workspace] = await sql`select ai_credits_micro from workspaces where id=${workspaceId}`;
-    return c.json({ text: '', internal: { references: [], notes: [...(search?.notes || []), 'No close matches were found in resolved or closed ticket history for this brand and market.'] }, examples: [],
-      cost_micro: search?.costMicro || 0, balance_micro: Number(workspace.ai_credits_micro) });
+    return c.json({ text: '', internal: { references: [], notes: ['No close matches were found in resolved or closed ticket history for this brand and market.'] }, examples: [],
+      cost_micro: 0, balance_micro: Number(workspace.ai_credits_micro) });
   }
   const tagLibrary = input.action === 'tag_suggestions' ? await sql`select tag from tag_library l where workspace_id=${workspaceId}
     and not exists (select 1 from ticket_tags t where t.workspace_id=${workspaceId} and t.ticket_id=${input.ticketId ?? null} and t.tag=l.tag) order by tag` : null;
@@ -339,18 +339,17 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     try {
       if (response.stop_reason === 'max_tokens') throw new Error('Truncated reply');
       const result = parseCustomerReply(tool?.type === 'tool_use' ? tool.input : undefined, replySources);
-      if (search?.notes.length) result.internal.notes = [...search.notes, ...result.internal.notes].slice(0, 10);
       if (generic) result.text = genericDetails(result.text, previous!.ticket, previous!.ticket.display_id);
       const suggestionId = !generic && input.ticketId && result.text.trim()
         ? await recordReplySuggestion(workspaceId, userId, input.ticketId, result.text, historical ? previous!.examples : [],
-          { context: input.replyContext, costMicro: cost + (search?.costMicro || 0), language: input.replyLanguage, review: result.internal, accessGeneration, privacy, privacyGeneration: privacyState.generation }).catch(() => null) : null;
+          { context: input.replyContext, costMicro: cost, language: input.replyLanguage, review: result.internal, accessGeneration, privacy, privacyGeneration: privacyState.generation }).catch(() => null) : null;
       const [stillCurrent] = await sql`select 1 from workspaces where id=${workspaceId} and privacy_generation=${privacyState.generation}::bigint
         and (${!!account}::boolean=false or ai_player_enrichment=true)`;
       if (!stillCurrent) return c.json({ error: 'Personal data changed during generation. Reload and try again.' }, 409);
       await requireTicketPrivacy(workspaceId, privacy);
       if (historical && (await revalidateReplyExamples(workspaceId, previous!.ticket, previous!.examples)).length !== previous!.examples.length)
         return c.json({ error: 'Source information changed during generation. Reload and try again.' }, 409);
-      return c.json({ ...result, ...(suggestionId ? { suggestionId } : {}), ...(historical ? { examples: previous!.examples.map(({ id, title, question, reply }) => ({ id, title, question, reply })) } : {}), model: input.model, cost_micro: cost + (search?.costMicro || 0), balance_micro: balance });
+      return c.json({ ...result, ...(suggestionId ? { suggestionId } : {}), ...(historical ? { examples: previous!.examples.map(({ id, title, question, reply }) => ({ id, title, question, reply })) } : {}), model: input.model, cost_micro: cost, balance_micro: balance });
     } catch {
       return c.json({ error: 'The reply could not be separated safely from internal notes. Try generating it again.' }, 502);
     }

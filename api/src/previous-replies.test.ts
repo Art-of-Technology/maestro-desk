@@ -1,27 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { genericDetails, rankReplies, previousReplyMaterial, searchReplyHistory } from './lib/previous-replies.js';
-import { selectedReplies, expandedReplyTerms } from './lib/meaningful-replies.js';
-import { SEARCH_CALL_CAP_MICRO } from './lib/reply-search-ai.js';
 import * as feedback from './lib/reply-feedback.js';
 import { historicalReferences } from './lib/reply-evidence.js';
-
-it('validates ranked IDs and permits an explicit no-match answer', () => {
-  const example = { id: 'TK-1', title: 'Cashout', question: 'Pending', reply: 'Review', questionId: 'q', replyId: 'r' };
-  expect(selectedReplies({ ids: [] }, [example])).toEqual([]);
-  expect(selectedReplies({ ids: ['C1'] }, [example])).toEqual([example]);
-  expect(selectedReplies({ ids: ['unknown'] }, [example])).toBeNull();
-  expect(selectedReplies({ ids: ['C1','C1'] }, [example])).toBeNull();
-  expect(selectedReplies({ ids: ['C1'], extra: 'untrusted' }, [example])).toBeNull();
-});
-
-it('keeps translated search words when earlier phrases contain many English synonyms', () => {
-  const terms = expandedReplyTerms('My welcome free spins never appeared after I played through my first deposit',
-    ['welcome free spins promotion credit missing first deposit account not received',
-      'bonus reward offer initial registration credit failed absent missing', 'bono bienvenida giros gratis']);
-  expect(terms.split(' ')).toContain('bono');
-  expect(terms.split(' ')).toContain('bienvenida');
-  expect(terms.split(' ').length).toBeLessThanOrEqual(30);
-});
 
 it('requires meaningful overlap and ranks query/response pairs', () => {
   expect(rankReplies('hello please help', [{ subject: 'hello please help', question: '' }])).toEqual([]);
@@ -46,7 +26,6 @@ it('removes known customer details without replacing substrings in ordinary word
   let sql: ReturnType<typeof import('./lib/db.js').getDb>;
   let ws: string, other: string, user: string, token: string, target: string, foreign: string;
   let createSpy: any;
-  let searchMode = 'normal';
   const fixtures: Record<string, string> = {};
   const run = crypto.randomUUID();
   const request = (action: string, ticketId = target, text = 'Hi Alice, your reference is 123456789.') => app.request('/api/v1/ai/messages', {
@@ -90,7 +69,6 @@ it('removes known customer details without replacing substrings in ordinary word
     createSpy = spyOn(anthropic.messages, 'create');
   }, 30000); // Seeds 5,000 history rows to exercise search beyond recent tickets.
   beforeEach(async () => {
-    searchMode = 'normal';
     await sql`update tickets set status_key='resolved' where id=${fixtures.match}`;
     await sql`update tickets set subject='bank transfer withdrawal delayed' where id=${fixtures.target}`;
     await sql`update ticket_messages set body='bank transfer withdrawal delayed' where ticket_id=${fixtures.target} and role='customer'`;
@@ -99,20 +77,11 @@ it('removes known customer details without replacing substrings in ordinary word
     await sql`delete from ai_usage_log where workspace_id=${ws}`;
     await sql`delete from rate_limit_hits where bucket=${'ai-assistant:' + ws + ':' + user}`;
     createSpy.mockReset();
-    createSpy.mockImplementation(async (args: any, options: any) => {
+    // Only reply writing may reach the provider; the history search never does.
+    createSpy.mockImplementation(async (args: any) => {
       const tool = args.tool_choice.name;
-      let input: unknown;
-      if (tool === 'expand_reply_search') {
-        expect(options.timeout).toBe(8000); expect(options.maxRetries).toBe(0);
-        if (searchMode === 'failure') throw new Error('Provider timeout');
-        input = { phrases: [searchMode === 'paraphrase' ? 'cashout queued payout pending' : 'bank transfer withdrawal delayed'] };
-      } else if (tool === 'rank_reply_search') {
-        const candidates = JSON.parse(args.messages[0].content).candidates;
-        if (searchMode === 'rank-failure') throw new Error('Provider timeout');
-        if (searchMode === 'erasure') await sql`update customers set erased_at=now() where id=(select customer_id from tickets where id=${fixtures.match})`;
-        const picked = candidates.find((r: any) => r.title === (searchMode === 'paraphrase' ? 'cashout queued' : 'bank transfer withdrawal delayed'));
-        input = { ids: searchMode === 'irrelevant' ? [] : searchMode === 'invalid' ? ['invented-id'] : picked ? [picked.id] : [] };
-      } else input = { customerReply: 'Hi {name}, please check {transaction_reference}.', referenceIds: [], internalNotes: ['Check current policy.'] };
+      expect(tool).not.toContain('reply_search');
+      const input = { customerReply: 'Hi {name}, please check {transaction_reference}.', referenceIds: [], internalNotes: ['Check current policy.'] };
       return { id: 'previous-test', stop_reason: 'tool_use', content: [{ type: 'tool_use', name: tool, input }], usage: { input_tokens: 20, output_tokens: 20 } };
     });
   });
@@ -142,34 +111,50 @@ it('removes known customer details without replacing substrings in ordinary word
     expect(await historicalReferences(ws,examples,{brand:'Other brand',jurisdiction:context!.ticket.jurisdiction})).toEqual([]);
     expect(createSpy.mock.calls.at(-1)[0].system).toContain('ONLY published knowledge');
   });
-  it('returns no-match feedback without spending on reply generation', async () => {
+  it('returns no-match feedback without calling the provider', async () => {
     await sql`update tickets set status_key='open' where id=${fixtures.match}`;
-    const calls = createSpy.mock.calls.length;
     const data: any = await (await request('similar_reply')).json();
-    expect(data.text).toBe(''); expect(data.examples).toEqual([]);
-    expect(createSpy.mock.calls.length).toBe(calls + 1);
-    expect(createSpy.mock.calls.at(-1)[0].tool_choice.name).toBe('expand_reply_search');
+    expect(data.text).toBe(''); expect(data.examples).toEqual([]); expect(data.cost_micro).toBe(0);
+    expect(createSpy).not.toHaveBeenCalled();
   });
-  it('retrieves differently worded history beyond 200 newer tickets and records all paid steps', async () => {
-    searchMode = 'paraphrase';
-    await sql`update tickets set subject='Funds absent' where id=${target}`;
-    await sql`update ticket_messages set body='My money still not here' where ticket_id=${target} and role='customer'`;
-    const data: any = await (await request('similar_reply')).json();
-    expect(data.examples.map((e: any) => e.id)).toEqual(['TK-old']);
-    expect(createSpy.mock.calls.length).toBe(3);
-    const usage = await sql`select action,cost_usd_micro from ai_usage_log where workspace_id=${ws}`;
-    expect(usage.map(r => r.action).sort()).toEqual(['reply_search_expand','reply_search_rank','similar_reply']);
-    expect(data.cost_micro).toBe(usage.reduce((n, r) => n + Number(r.cost_usd_micro), 0));
-    expect(data.balance_micro).toBe(10000000 - data.cost_micro);
-    expect(usage.filter(r => r.action !== 'similar_reply').every(r => Number(r.cost_usd_micro) <= SEARCH_CALL_CAP_MICRO)).toBe(true);
-    expect(JSON.stringify(data.examples)).not.toContain('questionId');
+  it('lists matching past replies for free: no provider, no credit, no usage record', async () => {
+    const list = (ticketId = target, workspace = ws) => app.request(`/api/v1/tickets/${ticketId}/previous-replies`, {
+      headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': workspace } });
+    await sql`update workspaces set ai_credits_micro=0 where id=${ws}`;
+    const res = await list();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const data: any = await res.json();
+    expect(data.examples.map((e: any) => e.id)).toEqual(['TK-match']);
+    expect(Object.keys(data.examples[0]).sort()).toEqual(['id', 'question', 'reply', 'title']);
+    // Other customers' details arrive as placeholders the agent must fill in.
+    expect(data.examples[0].reply).toContain('{name}');
+    expect(JSON.stringify(data)).not.toContain('Alice');
+    expect(JSON.stringify(data)).not.toContain('123456789');
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(await sql`select 1 from ai_usage_log where workspace_id=${ws}`).toHaveLength(0);
+    // Another brand's ticket, a missing ticket and a foreign workspace are refused.
+    expect((await list(foreign)).status).toBe(404);
+    expect((await list('not-a-ticket')).status).toBe(404);
+    expect((await list(target, other)).status).toBe(403);
+    // An erased customer's replies are never offered.
+    await sql`update customers set erased_at=now() where id=(select customer_id from tickets where id=${fixtures.match})`;
+    expect((await (await list()).json() as any).examples).toEqual([]);
   });
-  it('supports translated query expansion', async () => {
-    searchMode = 'paraphrase';
-    await sql`update tickets set subject='Mi dinero no llega' where id=${target}`;
-    await sql`update ticket_messages set body='Todavía no lo recibí' where ticket_id=${target} and role='customer'`;
-    const data: any = await (await request('similar_reply')).json();
-    expect(data.examples.map((e: any) => e.id)).toEqual(['TK-old']);
+  it('only shows other tickets to roles that may view all tickets', async () => {
+    const [admin] = await sql`select role_id from workspace_members where workspace_id=${ws} and user_id=${user}`;
+    const [role] = await sql`insert into roles(workspace_id,name,is_admin,permissions)
+      select ${ws},'Assigned only',false,${sql.json({ 'tickets.view_assigned': true })} returning id`;
+    await sql`update workspace_members set role_id=${role.id} where workspace_id=${ws} and user_id=${user}`;
+    await sql`update tickets set assigned_user_id=${user} where id=${target}`;
+    try {
+      const res = await app.request(`/api/v1/tickets/${target}/previous-replies`, { headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': ws } });
+      expect(res.status).toBe(403);
+    } finally {
+      await sql`update workspace_members set role_id=${admin.role_id} where workspace_id=${ws} and user_id=${user}`;
+      await sql`update tickets set assigned_user_id=null where id=${target}`;
+      await sql`delete from roles where id=${role.id}`;
+    }
   });
   it('uses the history indexes and bounds lookup time with 5,000 newer questions', async () => {
     const context = await previousReplyMaterial(ws, target, false);
@@ -187,27 +172,6 @@ it('removes known customer details without replacing substrings in ordinary word
       where workspace_id=${ws} and deleted_at is null and merged_into_id is null and status_key in ('resolved','closed')
         and to_tsvector('simple',left(subject,1000)) @@ to_tsquery('simple','cashout | queued')`;
     expect(JSON.stringify(subjectPlan)).toContain('reply_ticket_subject_search');
-  });
-  it('falls back on provider failures and invalid ranking IDs, refunding failed calls', async () => {
-    for (const mode of ['failure','rank-failure','invalid']) {
-      searchMode = mode;
-      await sql`delete from ai_usage_log where workspace_id=${ws}`;
-      const [before] = await sql`select ai_credits_micro from workspaces where id=${ws}`;
-      const data: any = await (await request('similar_reply')).json();
-      expect(data.examples[0].id).toBe('TK-match');
-      expect(data.internal.notes.join(' ')).toContain('keyword matching');
-      const [usage] = await sql`select sum(cost_usd_micro)::int as cost from ai_usage_log where workspace_id=${ws}`;
-      expect(data.cost_micro).toBe(usage.cost);
-      expect(data.balance_micro).toBe(Number(before.ai_credits_micro) - usage.cost);
-    }
-  });
-  it('rejects irrelevant matches and excludes a record erased during ranking', async () => {
-    for (const mode of ['irrelevant', 'erasure']) {
-      searchMode = mode;
-      const data: any = await (await request('similar_reply')).json();
-      expect(data.examples).toEqual([]); expect(data.text).toBe('');
-      expect(createSpy.mock.calls.every((call: any[]) => call[0].tool_choice.name !== 'compose_customer_reply')).toBe(true);
-    }
   });
   it('returns the paid reply without rating controls when optional snapshot storage fails', async () => {
     const snapshot = spyOn(feedback, 'recordReplySuggestion').mockRejectedValue(new Error('lock timeout'));

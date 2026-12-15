@@ -52,6 +52,7 @@ import { sniffImageMime } from '../lib/image-sniff.js';
 import { attachmentThumbnail } from '../lib/attachment-thumbnail.js';
 import { drainObjectDeletions, enqueueObjectDeletions } from '../lib/object-outbox.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { meaningfulReplies } from '../lib/meaningful-replies.js';
 
 // Migration to Neon — Step 3 (tickets megabatch). All direct queries use
 // getDb() raw SQL, scoped by workspace_id (the auth middleware verifies
@@ -798,6 +799,20 @@ tickets.delete('/:id/attachments/:attId', async (c) => {
     console.warn('[attachments] delete cleanup deferred:', safeError(err));
   }
   return c.json({ ok: true });
+});
+
+// Past replies to similar questions, from resolved and closed tickets of the
+// same brand and market. A keyword search: no AI call and no credit, so it
+// keeps working when AI credit runs out. Customer details are placeholders.
+tickets.get('/:id/previous-replies', async (c) => {
+  const ticketId = c.req.param('id'), workspaceId = c.get('workspaceId');
+  if (!z.string().uuid().safeParse(ticketId).success) return c.json({ error: 'Ticket not found' }, 404);
+  const limited = await enforceRateLimit(c, { name: 'previous-replies', by: `${workspaceId}:${c.get('userId')}`, max: 30, windowSeconds: 60, failClosed: true });
+  if (limited) return limited;
+  const found = await meaningfulReplies(workspaceId, ticketId);
+  if (!found) return c.json({ error: 'Ticket not found' }, 404);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ examples: found.examples.map(({ id, title, question, reply }) => ({ id, title, question, reply })) });
 });
 
 tickets.get('/:id/messages/:noteId/history', async (c) => {
