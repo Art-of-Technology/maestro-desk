@@ -32,6 +32,7 @@ import { openTicket, changeTicketStatus } from './detail.js';
 import { showCloseTickets, markTicketsSpam } from './closure.js';
 import { chooseStatusReason } from './status-reasons.js';
 import { showNewTicketModal } from './new-ticket.js';
+import { showTicketImport } from './import.js';
 import { logTicketEvent } from '../core/activity-log.js';
 import { showModal, closeModal, showDangerConfirm } from '../core/modal.js';
 import { showToast } from '../core/toast.js';
@@ -314,6 +315,7 @@ export function renderTickets() {
       <div class="topbar">
         <div class="tb-title" data-guide="tickets">Tickets</div>
         <button class="btn btn-sm" data-action="tickets.export">Export CSV</button>
+        <button class="btn btn-sm" data-permission="tickets.create customers.view customers.edit" data-action="tickets.importCSV">Import CSV</button>
         <button class="btn btn-solid btn-new-ticket" data-action="tickets.newTicket"><span aria-hidden="true">+</span> New ticket</button>
       </div>
       <div class="kpi-bar queue-kpis">
@@ -894,6 +896,7 @@ registerActions({
   'tickets.sort':          (ds) => sortTickets(ds.col),
   'tickets.openTicket':    (ds) => openTicket(ds.id),
   'tickets.newTicket':     () => showNewTicketModal(),
+  'tickets.importCSV':     () => showTicketImport(),
   'tickets.export':        () => exportTicketList(),
   // bulk actions
   'tickets.bulkAssign':    () => bulkAssignTickets(),

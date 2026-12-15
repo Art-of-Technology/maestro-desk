@@ -49,6 +49,9 @@ jobs:
       - name: Send connection diagnostics
         run: bun test scripts/send-connection.test.js
 
+      - name: Ticket CSV import
+        run: bun test scripts/ticket-import-csv.test.js
+
       - name: Permission matrix save and new-role flow
         run: |
           bun test scripts/role-permissions.test.js
