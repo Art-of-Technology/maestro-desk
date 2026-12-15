@@ -1,4 +1,5 @@
 import { safeError } from '../lib/diagnostics.js';
+import { triageNewTicket, recordTriageOutcome } from '../lib/triage-rules-engine.js';
 import { dispatchTicketEvent } from '../lib/outgoing-webhooks.js';
 import { announceTicketCreated } from '../lib/ticket-events.js';
 import { Hono } from 'hono';
@@ -181,11 +182,13 @@ publicRoutes.post('/:slug/tickets', async (c) => {
   // empty thread), so they land together or not at all — if the message
   // insert throws, the ticket insert rolls back and the request surfaces a
   // clean 500 via the global error handler with nothing orphaned.
+  const portalDefaults = { categoryKey: null, priorityKey: 'normal' };
+  const triaged = await triageNewTicket(sql, ws.id, { subject: input.subject, body: input.body, ...portalDefaults });
   const ticket = await sql.begin(async (tx) => {
     const ticketDisplayId = await nextDisplayId(tx, ws.id, 'ticket');
     const [t] = await tx<{ id: string; display_id: string }[]>`
-      insert into tickets (workspace_id, display_id, subject, customer_id, status_key, priority_key, sla_state)
-      values (${ws.id}, ${ticketDisplayId}, ${input.subject}, ${customerId}, 'open', 'normal', 'ok')
+      insert into tickets (workspace_id, display_id, subject, customer_id, status_key, priority_key, category_key, sla_state)
+      values (${ws.id}, ${ticketDisplayId}, ${input.subject}, ${customerId}, 'open', ${triaged.priorityKey}, ${triaged.categoryKey}, 'ok')
       returning id, display_id
     `;
     // First message — author_label uses the customer's submitted name.
@@ -196,6 +199,7 @@ publicRoutes.post('/:slug/tickets', async (c) => {
     return t;
   }) as { id: string; display_id: string };
 
+  await recordTriageOutcome(sql, ws.id, ticket.id, triaged);
   // Only new submissions are routed; replies retain the thread's owner.
   // Keep the accepted ticket even if a rule cannot be evaluated.
   try { await applyAssignmentRules({ workspaceId: ws.id, ticketId: ticket.id }); }

@@ -52,6 +52,7 @@ import { sniffImageMime } from '../lib/image-sniff.js';
 import { attachmentThumbnail } from '../lib/attachment-thumbnail.js';
 import { drainObjectDeletions, enqueueObjectDeletions } from '../lib/object-outbox.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { triageNewTicket, recordTriageOutcome } from '../lib/triage-rules-engine.js';
 
 // Migration to Neon — Step 3 (tickets megabatch). All direct queries use
 // getDb() raw SQL, scoped by workspace_id (the auth middleware verifies
@@ -1790,6 +1791,10 @@ tickets.post('/', async (c) => {
   }
 
   const displayId = await nextDisplayId(sql, workspaceId, 'ticket');
+  // Keyword triage rules: fill an empty category, raise (never lower) the
+  // priority the agent chose. Run before the insert so SLA sees the result.
+  const chosen = { categoryKey: categoryKey ?? null, priorityKey: input.priority_key };
+  const triaged = await triageNewTicket(sql, workspaceId, { subject: input.subject, body: input.initial_message ?? '', ...chosen });
 
   const [created] = await sql.begin(async sql => {
     const current = await activeTicketStatus(sql, workspaceId, statusChoice.key);
@@ -1797,7 +1802,7 @@ tickets.post('/', async (c) => {
     return sql<{ id: string }[]>`
     insert into tickets (workspace_id, display_id, subject, customer_id, status_key, status_option_key, priority_key, category_key, assigned_user_id, status_reason, status_reason_label)
     values (${workspaceId}, ${displayId}, ${input.subject}, ${input.customer_id},
-            ${statusChoice.base_key}, ${statusChoice.key}, ${input.priority_key}, ${categoryKey},
+            ${statusChoice.base_key}, ${statusChoice.key}, ${triaged.priorityKey}, ${triaged.categoryKey},
             ${input.assigned_user_id ?? userId}, ${statusReason?.key || null}, ${statusReason?.label || null})
     returning id
   `;
@@ -1809,6 +1814,8 @@ tickets.post('/', async (c) => {
       values (${workspaceId}, ${created.id}, 'customer', 'API caller', ${input.initial_message})
     `;
   }
+
+  await recordTriageOutcome(sql, workspaceId, created.id, triaged);
 
   // Auto-apply assignment rules on the freshly-created ticket — but ONLY
   // when no explicit assignee was given (a deliberate step-1 pick must not

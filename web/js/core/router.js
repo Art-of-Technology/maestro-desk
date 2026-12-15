@@ -51,6 +51,7 @@ import { renderIntegrations } from '../integrations/index.js';
 import { renderSettings } from '../settings/index.js';
 import { renderConfigHub } from '../config-hub/index.js';
 import { renderTicketStatuses } from '../settings/ticket-statuses.js';
+import { renderTriageRules } from '../settings/triage-rules.js';
 import { renderHelp } from '../help/index.js';
 import { renderNotificationsPage, refreshNotifBadge } from '../notifications/index.js';
 import { renderProfile } from '../profile/index.js';
@@ -135,6 +136,7 @@ export function renderPage(page) {
     settings:      renderSettings,
     config:        renderConfigHub,
     'ticket-statuses': renderTicketStatuses,
+    'triage-rules': renderTriageRules,
     help:          renderHelp,
     notifications: renderNotificationsPage,
     profile:       renderProfile,
