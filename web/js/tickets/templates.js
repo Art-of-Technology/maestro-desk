@@ -21,6 +21,7 @@ import { showModal, closeModal } from '../core/modal.js';
 import { mountComposer, disposeComposer, getHtml, getPlainText, setText, insertAtCursor } from './composer.js';
 import { filterTemplates, templateCategories, templateCategory } from './template-search.js';
 import { favouriteButton, favouriteStatus } from './template-favourites.js';
+import { TRANSLATOR_LANGS } from '../ai/languages.js';
 
 export function renderTemplates() {
   const admin = can('tools.templates');
@@ -33,7 +34,7 @@ export function renderTemplates() {
     return `<tr>
       <td class="bold">${window.escHtml(t.id)}</td>
       <td style="font-weight:500;color:var(--ink)">${window.escHtml(t.name)}</td>
-      <td><span class="tag tag-neutral" style="font-size:10px">${window.escHtml(templateCategory(t))}</span></td>
+      <td><span class="tag tag-neutral" style="font-size:10px">${window.escHtml(templateCategory(t))}</span>${t.language ? ` <span class="tag tag-neutral" style="font-size:10px">${window.escHtml(t.language)}</span>` : ''}</td>
       <td style="font-size:12px;color:var(--ink2);max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${window.escHtml(preview)}</td>
       <td>${favouriteButton(t)}</td>
       ${admin ? `<td style="text-align:right;white-space:nowrap">
@@ -115,6 +116,10 @@ function tplFormBody(t) {
         <datalist id="tpl-cat-list">${cats.map(c => `<option value="${window.escHtml(c)}">`).join('')}</datalist>
       </div>
     </div>
+    <div class="form-row"><label class="form-label" for="tpl-language">Language</label>
+      <select class="form-input" id="tpl-language"><option value="">Any language</option>${TRANSLATOR_LANGS.map(l => `<option value="${window.escAttr(l)}" ${l === t?.language ? 'selected' : ''}>${window.escHtml(l)}</option>`).join('')}</select>
+      <div style="font-size:11px;color:var(--ink3);margin-top:4px">Templates in the customer's language are listed first when an agent inserts a template.</div>
+    </div>
     <div class="form-row">
       <label class="form-label">Body</label>
       <div id="compose-template-editor" data-rich="1" style="min-height:160px"></div>
@@ -142,6 +147,7 @@ function tplMapResponse(r) {
     category: r.category || '',
     text:     r.body || '',
     html:     r.body_html || null,
+    language: r.language || null,
   };
 }
 
@@ -169,6 +175,7 @@ function tplOpen(t, seed = null) {
     const cat  = document.getElementById('tpl-cat').value.trim() || 'General';
     const text = getPlainText(editorId);
     const html = getHtml(editorId);
+    const language = document.getElementById('tpl-language').value || null;
     if (!name || (!text.trim() && !html)) {
       status.textContent = 'Enter a name and a template body.';
       return;
@@ -178,12 +185,12 @@ function tplOpen(t, seed = null) {
     try {
       let saved;
       if (tplApiBacked()) {
-        const body = { name, category: cat, body: text, body_html: html };
+        const body = { name, category: cat, body: text, body_html: html, language };
         const response = t?._uuid
           ? await apiPatch(`/api/v1/canned-responses/${t._uuid}`, body)
           : await apiPost('/api/v1/canned-responses', body);
         saved = tplMapResponse(response.canned_response);
-      } else saved = { id: t?.id || tplNextId(), name, category: cat, text, html };
+      } else saved = { id: t?.id || tplNextId(), name, category: cat, text, html, language };
       if (workspace !== getWorkspaceId() || jwt !== getJwt()) return;
       if (t) Object.assign(t, saved); else CANNED_RESPONSES.unshift(saved);
       if (document.getElementById('tpl-name') === nameInput) {
@@ -261,11 +268,11 @@ function tplDuplicate(id) {
   (async () => {
     if (orig._uuid) {
       let resp;
-      try { resp = await apiPost('/api/v1/canned-responses', { name: orig.name + ' (copy)', category: orig.category, body: orig.text, body_html: orig.html || null }); }
+      try { resp = await apiPost('/api/v1/canned-responses', { name: orig.name + ' (copy)', category: orig.category, body: orig.text, body_html: orig.html || null, language: orig.language || null }); }
       catch (err) { alert(`Couldn't duplicate: ${err?.message || err}`); return; }
       CANNED_RESPONSES.unshift(tplMapResponse(resp.canned_response));
     } else {
-      CANNED_RESPONSES.unshift({ id:tplNextId(), name:orig.name + ' (copy)', category:orig.category, text:orig.text, html:orig.html || null });
+      CANNED_RESPONSES.unshift({ id:tplNextId(), name:orig.name + ' (copy)', category:orig.category, text:orig.text, html:orig.html || null, language:orig.language || null });
     }
     renderPage('templates');
   })();

@@ -36,7 +36,7 @@ import { apiGet, apiPost, apiPut, apiDelete, getJwt, getWorkspaceId } from '../c
 import { changeTicketCategory, ticketCategoryKey } from './category.js';
 import { showToast } from '../core/toast.js';
 import { appendTemplate } from './template-content.js';
-import { filterTemplates, templateCategories, templateCategory } from './template-search.js';
+import { arrangeTemplatesForTicket, filterTemplates, templateCategories, templateCategory } from './template-search.js';
 import { templateFavourites, templateKey, favouriteButton, favouriteStatus, loadTemplateFavourites } from './template-favourites.js';
 import {
   registerActions, registerChangeActions,
@@ -107,17 +107,27 @@ export function showMacroPanel(id, onInsert = null) {
   const search = modal.querySelector('#template-picker-search');
   const category = modal.querySelector('#template-picker-category');
   const results = modal.querySelector('#template-picker-results');
+  // What this ticket is about, read once when the picker opens. A new ticket
+  // that is still being written has no conversation, so nothing is suggested.
+  const ticket = TICKETS.find(t => t.id === id);
+  const lastCustomerMessage = (ticket?.msgs || []).findLast(m => m.r === 'customer' && String(m.t || '').trim());
+  const ticketContext = { language: ticket?.detectedCustomerLang || null,
+    text: ticket ? `${ticket.subject || ''} ${String(lastCustomerMessage?.t || '').slice(0, 4000)}` : '' };
   const render = () => {
     const focused = results.contains(document.activeElement) ? document.activeElement : null;
     const key = focused?.dataset.templateKey || focused?.dataset.templateId;
     const state = templateFavourites();
-    const matches = filterTemplates(CANNED_RESPONSES, search.value, category.value)
+    // Suggestions are for browsing; once the agent searches, their words decide.
+    const arranged = arrangeTemplatesForTicket(filterTemplates(CANNED_RESPONSES, search.value, category.value),
+      search.value.trim() ? { language: ticketContext.language } : ticketContext);
+    const flags = new Map(arranged.map(row => [row.template, row]));
+    const matches = arranged.map(row => row.template)
       .sort((a, b) => Number(state.pins.has(templateKey(b))) - Number(state.pins.has(templateKey(a))));
     modal.querySelector('#template-picker-count').textContent = `${matches.length} of ${CANNED_RESPONSES.length} templates`;
     modal.querySelector('#template-picker-favourite-status').innerHTML = favouriteStatus();
     results.innerHTML = matches.length ? matches.map(r => `<div class="template-result-row"><button type="button" class="macro-item template-result" data-action="macros.insert" data-id="${window.escAttr(id)}" data-template-id="${window.escAttr(templateKey(r))}">
       <strong title="${window.escAttr(r.name)}">${window.escHtml(r.name)}</strong>
-      <span class="template-result-category">${state.pins.has(templateKey(r)) ? 'Favourite · ' : ''}${window.escHtml(templateCategory(r))}</span>
+      <span class="template-result-category">${state.pins.has(templateKey(r)) ? 'Favourite · ' : ''}${flags.get(r).suggested ? 'Suggested · ' : ''}${window.escHtml(templateCategory(r))}${r.language ? ` · ${window.escHtml(r.language)}` : ''}</span>
       <span class="template-result-preview">${window.escHtml((r.text || '').replace(/\s+/g, ' ').slice(0, 160))}</span>
     </button>${favouriteButton(r)}</div>`).join('') : `<p class="template-picker-empty">${CANNED_RESPONSES.length ? 'No templates match. Try another search or category.' : 'No response templates yet. Ask an admin to add one.'}</p>`;
     if (focused) {
