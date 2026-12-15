@@ -83,7 +83,7 @@
 .gs-input:focus{border-color:var(--purple);box-shadow:0 0 0 3px var(--purple-lt)}
 .gs-input::placeholder{color:var(--ink4)}
 .gs-kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-family:var(--font-mono);font-size:10px;color:var(--ink3);background:var(--off2);border:1px solid var(--rule);padding:1px 8px;border-radius:var(--r-pill);pointer-events:none}
-.gs-results{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--off);border:1px solid var(--rule2);border-radius:var(--r2);max-height:420px;overflow-y:auto;z-index:50;box-shadow:0 8px 24px rgba(19,14,48,0.10);display:none}
+.gs-results{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--off);border:1px solid var(--rule2);border-radius:var(--r2);max-height:420px;overflow-y:auto;z-index:60;box-shadow:0 8px 24px rgba(19,14,48,0.10);display:none}
 .gs-results.show{display:block}
 .gs-group{padding:8px 14px 4px;font-family:var(--font-sans);font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);background:var(--off2);border-top:1px solid var(--rule)}
 .gs-group:first-child{border-top:none}
@@ -106,7 +106,7 @@
 .notif-btn:hover{border-color:var(--purple);color:var(--purple)}
 .notif-btn.active{border-color:var(--purple);color:var(--purple);background:var(--purple-lt)}
 .notif-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-family:var(--font-sans);font-size:9px;font-weight:600;display:none;align-items:center;justify-content:center;padding:0 4px;border:2px solid var(--off);line-height:1}
-.notif-dropdown{position:absolute;top:calc(100% + 6px);right:0;width:360px;background:var(--off);border:1px solid var(--rule2);border-radius:var(--r2);max-height:480px;overflow-y:auto;z-index:50;box-shadow:0 8px 24px rgba(19,14,48,0.10);display:none}
+.notif-dropdown{position:absolute;top:calc(100% + 6px);right:0;width:360px;background:var(--off);border:1px solid var(--rule2);border-radius:var(--r2);max-height:480px;overflow-y:auto;z-index:60;box-shadow:0 8px 24px rgba(19,14,48,0.10);display:none}
 .notif-dropdown.show{display:block}
 .notif-head{padding:12px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--rule);background:var(--off2);position:sticky;top:0;z-index:1}
 .notif-title{font-family:var(--font-sans);font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ink);display:flex;align-items:center;gap:8px}
