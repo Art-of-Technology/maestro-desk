@@ -168,7 +168,10 @@ it('removes known customer details without replacing substrings in ordinary word
       expect((await (await list()).json() as any).examples).toEqual([]);
       await sql`update customers set erased_at=null where id=(select customer_id from tickets where id=${fixtures.match})`;
       during = () => sql`update tickets set subject='bank transfer withdrawal delayed again' where id=${target}`;
-      expect((await (await list()).json() as any).examples).toEqual([]);
+      // A changed ticket is reported as such, not as 'no matches'.
+      const changed = await list();
+      expect(changed.status).toBe(409);
+      expect((await changed.json() as any).examples).toBeUndefined();
     } finally { search.mockRestore(); }
   });
   it('marks a reply that is longer than the stored excerpt', async () => {

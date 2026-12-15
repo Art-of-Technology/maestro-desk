@@ -190,7 +190,8 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
   if ((historical || generic) && !previous) return c.json({ error: 'Ticket not found.' }, 404);
   if (historical && !previous!.examples.length) {
     const [workspace] = await sql`select ai_credits_micro from workspaces where id=${workspaceId}`;
-    return c.json({ text: '', internal: { references: [], notes: ['No close matches were found in resolved or closed ticket history for this brand and market.'] }, examples: [],
+    return c.json({ text: '', internal: { references: [], notes: [search?.changed ? 'This ticket changed while searching for similar replies. Try again.'
+      : 'No close matches were found in resolved or closed ticket history for this brand and market.'] }, examples: [],
       cost_micro: 0, balance_micro: Number(workspace.ai_credits_micro) });
   }
   const tagLibrary = input.action === 'tag_suggestions' ? await sql`select tag from tag_library l where workspace_id=${workspaceId}

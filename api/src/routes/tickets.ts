@@ -812,6 +812,8 @@ tickets.get('/:id/previous-replies', async (c) => {
   const found = await meaningfulReplies(workspaceId, ticketId);
   if (!found) return c.json({ error: 'Ticket not found' }, 404);
   c.header('Cache-Control', 'no-store');
+  // Not the same as "no matches": the search ran against details that have since changed.
+  if (found.changed) return c.json({ error: 'This ticket changed while searching. Try again.' }, 409);
   return c.json({ examples: found.examples.map(({ id, title, question, reply, truncated }) => ({ id, title, question, reply, truncated })) });
 });
 

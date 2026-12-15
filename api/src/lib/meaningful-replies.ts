@@ -22,6 +22,6 @@ export async function meaningfulReplies(workspaceId: string, ticketId: string) {
   const current = await previousReplyMaterial(workspaceId, ticketId, false);
   if (!current) return null;
   if (current.query !== context.query || current.ticket.brand !== context.ticket.brand
-    || current.ticket.jurisdiction !== context.ticket.jurisdiction) return { ...current, examples: [] };
-  return { ...current, examples: await revalidateReplyExamples(workspaceId, current.ticket, examples) };
+    || current.ticket.jurisdiction !== context.ticket.jurisdiction) return { ...current, examples: [], changed: true };
+  return { ...current, examples: await revalidateReplyExamples(workspaceId, current.ticket, examples), changed: false };
 }

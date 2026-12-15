@@ -51,6 +51,7 @@ export async function showPreviousReplies(ticketId) {
   } catch (error) {
     body = `<p role="alert">${window.escHtml(error?.status === 403 ? 'Your role does not allow viewing other tickets.'
       : error?.status === 429 ? 'Too many searches. Wait a minute, then try again.'
+      : error?.status === 409 ? 'This ticket changed while searching. Close this and try again.'
       : 'Could not load similar replies. Your draft has not changed. Try again.')}</p>`;
   }
   // Only paint into the modal this search opened, for the same signed-in brand.
