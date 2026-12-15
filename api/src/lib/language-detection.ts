@@ -42,16 +42,36 @@ const SINGLE_LANGUAGE_SCRIPTS: [RegExp, SupportedLanguage][] = [
   [/\p{Script=Hangul}/gu, 'Korean'],
   [/\p{Script=Thai}/gu, 'Thai'],
   [/\p{Script=Hebrew}/gu, 'Hebrew'],
-  [/\p{Script=Devanagari}/gu, 'Hindi'],
   [/\p{Script=Greek}/gu, 'Greek'],
 ];
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 const HAN = /\p{Script=Han}/gu;
 // Where a reply quotes the earlier email. Quoted history is someone else's
 // wording, often in another language, so it is not evidence.
-const QUOTED_HISTORY = /\n\s*(?:On .+wrote:|El .+escribió:|Le .+a écrit\s*:|Am .+schrieb.*:|From:|De:|Von:|-----Original Message-----)[\s\S]*$/i;
+const QUOTED_HISTORY = /(?:^|\n)\s*(?:On .+wrote:|El .+escribió:|Le .+a écrit\s*:|Am .+schrieb.*:|From:|De:|Von:|-----Original Message-----)[\s\S]*$/i;
 // Characters used in written Cantonese but not in standard written Chinese.
 const CANTONESE = /[嘅咗唔喺嚟啲佢哋冇乜嘢咁睇嗰噉㗎喎啱]/u;
+// Devanagari is shared by Hindi, Marathi and Nepali (the last two are not
+// supported), so the script alone proves nothing. Everyday Hindi words decide
+// it; words that mark Marathi or Nepali veto it.
+const DEVANAGARI = /\p{Script=Devanagari}/gu;
+const HINDI_WORDS = new Set(['है', 'हैं', 'नहीं', 'में', 'मैं', 'हूँ', 'हूं', 'मेरा', 'मेरी', 'मेरे', 'मुझे', 'और', 'था', 'थी', 'थे', 'रहा', 'रही', 'रहे', 'आपका', 'आपकी', 'अभी', 'क्यों', 'कैसे', 'हुआ', 'हुई', 'गया', 'गई']);
+const OTHER_DEVANAGARI_WORDS = new Set([
+  // Marathi
+  'आहे', 'आहेत', 'नाही', 'नाहीत', 'मला', 'माझे', 'माझा', 'माझी', 'माझ्या', 'आणि', 'तुमचे', 'झाले', 'झाला', 'येत', 'काय',
+  // Nepali
+  'छ', 'छन्', 'छैन', 'छु', 'मेरो', 'म', 'र', 'तपाईं', 'तपाईंको', 'भएको', 'आएको', 'गर्न', 'गर्नुहोस्', 'सक्दिन', 'सक्दिनँ', 'अझै', 'भयो', 'हुन्छ',
+]);
+function isHindi(text: string) {
+  const words = text.match(/[\p{Script=Devanagari}\p{M}]+/gu) ?? [];
+  const hindi = words.filter(word => HINDI_WORDS.has(word)).length;
+  return hindi > 0 && hindi > words.filter(word => OTHER_DEVANAGARI_WORDS.has(word)).length;
+}
+// A greeting on its own says nothing about what the customer needs, and must
+// not outvote a subject line written in another language.
+const GREETING_ONLY = new Set(['こんにちは', 'こんばんは', 'おはよう', 'おはようございます', 'はじめまして', '안녕하세요', '안녕', '여보세요',
+  'שלום', 'שלוםרב', '你好', '您好', '你們好', '你们好', '早上好', '早晨', 'สวัสดี', 'สวัสดีครับ', 'สวัสดีค่ะ', 'नमस्ते', 'नमस्कार',
+  'γεια', 'γειασας', 'γειασου', 'καλημέρα', 'καλησπέρα']);
 const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0;
 
 // The browser sends "Subject: …\nBody: …" when both exist. The body is the
@@ -75,6 +95,7 @@ function substantiveText(input: string) {
 // A name, a greeting or a couple of words is not enough evidence in scripts
 // shared by many languages. Other scripts carry more signal per character.
 function judgeable(text: string) {
+  if (GREETING_ONLY.has(text.replace(/[^\p{L}\p{M}]/gu, '').toLowerCase())) return false;
   const letters = count(text, /\p{L}/gu);
   if (letters - count(text, /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Arabic}]/gu) >= 3) return true;
   const words = text.match(/\p{L}{2,}/gu)?.length ?? 0;
@@ -96,6 +117,9 @@ export function detectLanguageLocal(input: string): SupportedLanguage | 'Unknown
   for (const [pattern, language] of SINGLE_LANGUAGE_SCRIPTS) {
     if (count(text, pattern) >= Math.max(3, letters / 2)) return language;
   }
+  // Checked after the single-language scripts so a Hindi word inside Greek or
+  // Thai text cannot decide; the statistical detector is unreliable here.
+  if (count(text, DEVANAGARI) >= Math.max(3, letters / 2)) return isHindi(text) ? 'Hindi' : 'Unknown';
   const result = eld.detect(text);
   return (result.isReliable() && DETECTOR_CODES[result.language]) || 'Unknown';
 }

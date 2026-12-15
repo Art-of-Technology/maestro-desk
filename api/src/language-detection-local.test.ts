@@ -81,6 +81,25 @@ describe('built-in language detection', () => {
     expect(detectLanguageLocal('Erledigt, wir haben Ihre E-Mail-Adresse aktualisiert.')).toBe('German');
   });
 
+  test('does not treat every Devanagari message as Hindi', () => {
+    // Marathi and Nepali share the script and are not supported.
+    expect(detectLanguageLocal('मला माझ्या खात्यात प्रवेश करता येत नाही')).toBe('Unknown');
+    expect(detectLanguageLocal('माझे पैसे अजून आले नाहीत, कृपया मदत करा')).toBe('Unknown');
+    expect(detectLanguageLocal('म आफ्नो खातामा प्रवेश गर्न सक्दिनँ')).toBe('Unknown');
+    expect(detectLanguageLocal('मेरो पैसा अझै आएको छैन, कृपया सहयोग गर्नुहोस्')).toBe('Unknown');
+    expect(detectLanguageLocal('निकासी लंबित है')).toBe('Hindi');
+    expect(detectLanguageLocal('बोनस नहीं मिला')).toBe('Hindi');
+  });
+  test('ignores quoted history that starts the message', () => {
+    expect(detectLanguageLocal('From: Support\nアカウントにログインできません。出金が三日間保留中です。')).toBe('Unknown');
+    expect(detectLanguageLocal('Subject: TK-12345\nBody: -----Original Message-----\nNecesito ayuda para cambiar la dirección de correo electrónico de mi cuenta.')).toBe('Unknown');
+  });
+  test('a greeting on its own is not evidence, in any script', () => {
+    for (const greeting of ['こんにちは', '안녕하세요', 'שלום', '你好！', 'สวัสดีครับ', 'नमस्ते', 'Γεια σας']) expect(detectLanguageLocal(greeting)).toBe('Unknown');
+    expect(detectLanguageLocal('Subject: No puedo entrar en mi cuenta desde ayer\nBody: こんにちは')).toBe('Spanish');
+    expect(detectLanguageLocal('出金の件')).toBe('Japanese');
+    expect(detectLanguageLocal('안녕하세요, 출금이 안 됩니다')).toBe('Korean');
+  });
   test('every answer is reportable', () => {
     expect(classifyLanguageDetection(detectLanguageLocal('Where is my withdrawal please'))).toEqual({ outcome: 'success', failureCode: null });
     expect(classifyLanguageDetection(detectLanguageLocal('ok'))).toEqual({ outcome: 'indeterminate', failureCode: 'unknown_language' });
