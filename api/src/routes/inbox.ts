@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { getDb } from '../lib/db.js';
+import { triageNewTicket, recordTriageOutcome } from '../lib/triage-rules-engine.js';
 import { nextDisplayId } from '../lib/display-id.js';
 import { announceTicketCreated } from '../lib/ticket-events.js';
 import { resolveCustomerByContact } from '../lib/customer-contacts.js';
@@ -123,6 +124,9 @@ inbox.post('/:id/convert', async (c) => {
   const authorLabel =
     `${customer.first_name || ''} ${customer.last_name || ''}`.trim() || msg.from_email || 'Customer';
 
+  // Keyword triage rules, as for every other way a ticket is created.
+  const triaged = await triageNewTicket(sql, workspaceId, { subject: msg.subject || '', body: msg.body || '', categoryKey, priorityKey: 'normal' });
+
   const ticket = await sql.begin(async (tx) => {
     const displayId = await nextDisplayId(tx, workspaceId, 'ticket');
     const [t] = await tx`
@@ -130,7 +134,7 @@ inbox.post('/:id/convert', async (c) => {
         (workspace_id, display_id, subject, customer_id, status_key, priority_key, category_key, source_inbox_id, channel_id, sla_state)
       values
         (${workspaceId}, ${displayId}, ${msg.subject || '(no subject)'}, ${customer.id},
-         'open', 'normal', ${categoryKey}, ${msg.id}, ${msg.channel_id}, 'ok')
+         'open', ${triaged.priorityKey}, ${triaged.categoryKey}, ${msg.id}, ${msg.channel_id}, 'ok')
       returning id, display_id
     `;
     await tx`
@@ -150,6 +154,7 @@ inbox.post('/:id/convert', async (c) => {
     return t;
   }).catch((err) => { if (err instanceof AlreadyConverted) return null; throw err; });
   if (!ticket) return c.json({ error: 'Already converted' }, 409);
+  await recordTriageOutcome(sql, workspaceId, ticket.id, triaged);
   await announceTicketCreated(workspaceId, ticket.id);
 
   return c.json({ ticket }, 201);

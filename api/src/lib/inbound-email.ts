@@ -1,4 +1,5 @@
 import { safeError } from './diagnostics.js';
+import { triageNewTicket, recordTriageOutcome } from './triage-rules-engine.js';
 import { inboundEmailMetadata } from './email-recipients.js';
 import { getDb } from './db.js';
 import { workspaceAvailable } from './workspace-access.js';
@@ -388,12 +389,19 @@ export async function processInboundEmail(args: {
   const to = parseTo(payload);
   const channel = await resolveInboundChannel(workspaceId, to?.email ?? null);
   const defaults = channel?.matched ? channel : null;
+  // Keyword triage rules run before the insert so SLA and assignment rules see
+  // the final category and priority. Held (quarantined) mail is left alone here
+  // and spam is excluded in the insert itself.
+  const channelDefaults = { categoryKey: defaults?.default_category_key ?? null, priorityKey: defaults?.default_priority_key ?? 'normal' };
+  const triaged = quarantine ? { ...channelDefaults, tags: [], ruleIds: [] }
+    : await triageNewTicket(sql, workspaceId, { subject, body, ...channelDefaults });
   const ticketDisplayId = await nextDisplayId(sql, workspaceId, 'ticket');
   const [newTicket] = await sql<{ id: string; display_id: string; closure_reason: string | null }[]>`
     insert into tickets (workspace_id, display_id, subject, customer_id, status_key, priority_key, category_key, sla_state, last_inbound_email, channel_id,
       closure_reason, closure_note, closed_at)
     select ${workspaceId}, ${ticketDisplayId}, ${subject}, id, case when is_spam then 'closed' else 'open' end,
-            ${defaults?.default_priority_key ?? 'normal'}, ${defaults?.default_category_key ?? null}, 'ok', ${email}, ${channel?.id ?? null},
+            case when is_spam then ${channelDefaults.priorityKey} else ${triaged.priorityKey} end,
+            case when is_spam then ${channelDefaults.categoryKey} else ${triaged.categoryKey} end, 'ok', ${email}, ${channel?.id ?? null},
             case when is_spam then 'spam' end, case when is_spam then 'Automatically marked as spam for this contact.' end,
             case when is_spam then now() end
     from customers where id = ${customerId} and workspace_id = ${workspaceId} and deleted_at is null
@@ -412,6 +420,7 @@ export async function processInboundEmail(args: {
   `;
   if (!newMessage) throw new Error('Message create failed');
   const spam = newTicket.closure_reason === 'spam';
+  if (!spam && !quarantine) await recordTriageOutcome(sql, workspaceId, newTicket.id, triaged);
   if (!spam && !quarantine) void scoreInboundMessage({ workspaceId, ticketId: newTicket.id, messageId: newMessage.id, body });
 
   // 3'. Files + formatted body. Awaited (not fire-and-forget) so the ticket the

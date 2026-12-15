@@ -25,6 +25,8 @@ const GROUPS = [
         icon:'<rect x="1.5" y="2.5" width="10" height="9" rx="1" stroke="currentColor" stroke-width="1.1"/><path d="M1.5 5.5h10M4 1.5v2M9 1.5v2M3.5 8h2M7.5 8h2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>' },
       { page:'assignment-rules', label:'Assignment Rules',  summary:'Auto-route incoming tickets to the right agents by round-robin or conditions.',
         icon:'<circle cx="3.5" cy="3.5" r="1.5" stroke="currentColor" stroke-width="1.1"/><circle cx="9.5" cy="3.5" r="1.5" stroke="currentColor" stroke-width="1.1"/><circle cx="6.5" cy="9.5" r="1.5" stroke="currentColor" stroke-width="1.1"/><path d="M3.5 5v1.5L6.5 8M9.5 5v1.5L6.5 8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>' },
+      { page:'triage-rules',     label:'Triage Rules',      summary:'Set category, priority and tags on new tickets from keywords. No AI needed.', adminOnly:true,
+        icon:'<path d="M1.5 2.5h10l-4 4.5v4l-2-1v-3z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>' },
       { page:'csat',             label:'CSAT Surveys',      summary:'Send satisfaction surveys after resolution and collect customer ratings.',
         icon:'<path d="M6.5 1.8l1.45 2.94 3.25.47-2.35 2.29.55 3.23L6.5 9.2 3.6 10.73l.55-3.23-2.35-2.29 3.25-.47z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>' },
     ],
