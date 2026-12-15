@@ -5,6 +5,7 @@ import { getDb } from '../lib/db.js';
 import { requirePermission } from '../lib/role-permissions.js';
 import { templateBody } from '../lib/template-body.js';
 import { MAX_HTML_CHARS } from '../lib/html-text.js';
+import { SUPPORTED_LANGUAGES } from '../lib/language-detection.js';
 
 // Migration to Neon — Step 3. Member-level, workspace-scoped CRUD via getDb()
 // raw SQL. Membership is verified by the auth middleware; every query scopes
@@ -17,18 +18,22 @@ function nextDisplayId(): string {
   return `TPL-${String(Math.floor(Math.random() * 9000 + 1000))}`;
 }
 
+// The language a template is written in; null means it suits any language.
+const Language = z.enum(SUPPORTED_LANGUAGES).nullable().optional();
+
 const TemplateBody = z.object({
   name:     z.string().min(1).max(200),
   category: z.string().max(100).nullable().optional(),
   body:     z.string().max(MAX_HTML_CHARS),
   body_html: z.string().max(MAX_HTML_CHARS).nullable().optional(),
+  language: Language,
 }).strict();
 
 cannedResponses.get('/', async (c) => {
   const sql = getDb();
   const workspaceId = c.get('workspaceId');
   const rows = await sql`
-    select id, display_id, name, category, body, body_html, created_at, updated_at
+    select id, display_id, name, category, body, body_html, language, created_at, updated_at
     from canned_responses
     where workspace_id = ${workspaceId}
     order by display_id asc
@@ -52,9 +57,9 @@ cannedResponses.post('/', async (c) => {
   if (!content.body.trim()) return c.json({ error: 'Template body is empty' }, 400);
 
   const [row] = await sql`
-    insert into canned_responses (workspace_id, display_id, name, category, body, body_html)
-    values (${workspaceId}, ${nextDisplayId()}, ${input.name}, ${input.category ?? null}, ${content.body}, ${content.body_html})
-    returning id, display_id, name, category, body, body_html, created_at, updated_at
+    insert into canned_responses (workspace_id, display_id, name, category, body, body_html, language)
+    values (${workspaceId}, ${nextDisplayId()}, ${input.name}, ${input.category ?? null}, ${content.body}, ${content.body_html}, ${input.language ?? null})
+    returning id, display_id, name, category, body, body_html, language, created_at, updated_at
   `;
   return c.json({ canned_response: row }, 201);
 });
@@ -64,6 +69,7 @@ const PatchTemplate = z.object({
   category: z.string().max(100).nullable().optional(),
   body:     z.string().max(MAX_HTML_CHARS).optional(),
   body_html: z.string().max(MAX_HTML_CHARS).nullable().optional(),
+  language: Language,
 }).strict();
 
 cannedResponses.patch('/:id', async (c) => {
@@ -93,7 +99,7 @@ cannedResponses.patch('/:id', async (c) => {
   const [row] = await sql`
     update canned_responses set ${sql(update)}
     where id = ${id} and workspace_id = ${workspaceId}
-    returning id, display_id, name, category, body, body_html, updated_at
+    returning id, display_id, name, category, body, body_html, language, updated_at
   `;
   if (!row) return c.json({ error: 'Canned response not found' }, 404);
   return c.json({ canned_response: row });

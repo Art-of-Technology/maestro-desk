@@ -489,6 +489,7 @@ export async function loadWorkspaceData() {
     category: r.category || '',
     text:     r.body || '',
     html:     r.body_html || null,
+    language: r.language || null,
   }));
   replaceInPlace(CANNED_RESPONSES, mappedCanned);
 

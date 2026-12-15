@@ -48,6 +48,22 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
     expect((await request('GET')).status).toBe(200);
     expect((await request('DELETE', row.id)).status).toBe(204);
   });
+  it('stores the template language: optional, a supported language only, clearable', async () => {
+    const plain = await request('POST', '', { name: 'Any language', body: 'Hello' });
+    const any = (await plain.json() as any).canned_response;
+    expect(any.language).toBeNull();
+    const spanish = (await (await request('POST', '', { name: 'Retiro', body: 'Hola', language: 'Spanish' })).json() as any).canned_response;
+    expect(spanish.language).toBe('Spanish');
+    expect((await request('POST', '', { name: 'Bad', body: 'x', language: 'Klingon' })).status).toBe(400);
+    expect((await request('PATCH', spanish.id, { language: 'spanish' })).status).toBe(400);
+    // Changing something else keeps the language; null clears it.
+    expect((await (await request('PATCH', spanish.id, { name: 'Retiro pendiente' })).json() as any).canned_response.language).toBe('Spanish');
+    expect((await (await request('PATCH', spanish.id, { language: null })).json() as any).canned_response.language).toBeNull();
+    expect((await (await request('PATCH', any.id, { language: 'German' })).json() as any).canned_response.language).toBe('German');
+    const list = (await (await request('GET')).json() as any).canned_responses;
+    expect(list.find((r: any) => r.id === any.id).language).toBe('German');
+    for (const row of [any, spanish]) await request('DELETE', row.id);
+  });
   it('blocks non-admin mutations and cross-workspace reads/writes', async () => {
     const created = await request('POST', '', { name: 'Private', body: 'Hello' });
     const { canned_response: row } = await created.json() as any;
