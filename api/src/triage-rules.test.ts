@@ -31,6 +31,11 @@ describe('keyword matching', () => {
     expect(cut.length).toBeGreaterThan(20000);
     expect(keywordMatches(text(cut), 'bet')).toBe(false);
     expect(keywordMatches(text('withdrawal ' + 'x '.repeat(9000)), 'withdrawal')).toBe(true);
+    // A word that ends exactly at the limit is kept.
+    expect(keywordMatches(text('x '.repeat(9998) + ' bet and more'), 'bet')).toBe(true);
+    // Long text with no spaces (Chinese, or one endless token) is still read.
+    expect(keywordMatches(text('提款' + '字'.repeat(20500)), '提款')).toBe(true);
+    expect(keywordMatches(text('withdrawal ' + 'x'.repeat(20500)), 'withdrawal')).toBe(true);
   });
   it('an empty keyword never matches', () => {
     expect(keywordMatches(text('anything'), '   ')).toBe(false);
@@ -174,6 +179,23 @@ describe('rule evaluation', () => {
     expect((await api('PATCH', `/triage-rules/${rule.id}`, { set_category_key: 'Fraud' })).status).toBe(400);
     expect((await api('PATCH', `/triage-rules/${rule.id}`, { status: 'inactive', set_priority_key: 'urgent' })).status).toBe(200);
     expect((await api('PATCH', `/triage-rules/not-a-uuid`, { status: 'inactive' })).status).toBe(404);
+  });
+
+  it('a tag deleted while a rule is being saved cannot end up on the rule', async () => {
+    await sql`insert into tag_library (workspace_id, tag, kind) values (${ws}, 'race-a', 'manual'), (${ws}, 'race-b', 'manual') on conflict do nothing`;
+    // The delete is in flight: saving a rule with that tag waits, then is refused.
+    let saving: Promise<Response> | undefined;
+    await sql.begin(async tx => {
+      await tx`delete from tag_library where workspace_id = ${ws} and tag = 'race-a'`;
+      saving = Promise.resolve(api('POST', '/triage-rules', { name: 'Race A', keywords: ['raceword'], add_tags: ['race-a'] }));
+      await new Promise(resolve => setTimeout(resolve, 300));
+    });
+    expect((await saving!).status).toBe(400);
+    // The rule is saved first: the tag delete that follows removes it from the rule.
+    const saved = await createRule({ name: 'Race B', keywords: ['raceword'], set_priority_key: 'high', add_tags: ['race-b'] });
+    expect((await api('DELETE', '/tags/race-b')).status).toBe(204);
+    expect((await sql`select add_tags from triage_rules where id = ${saved.id}`)[0].add_tags).toEqual([]);
+    await sql`delete from triage_rules where id = ${saved.id}`;
   });
 
   it('a rule can still be edited after its category is switched off, and survives its category or tag going away', async () => {

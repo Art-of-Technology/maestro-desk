@@ -26,6 +26,9 @@ export interface TriageOutcome {
   ruleIds: string[];
 }
 export const MAX_TRIAGE_TAGS = 3;
+// Scripts written without spaces between words: a word boundary means nothing.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
 // How much of each field is read. The settings screen's test box accepts the
 // same amount, so what an admin tests is what a ticket gets.
 export const MAX_TRIAGE_TEXT = 20000;
@@ -34,15 +37,24 @@ export const MAX_TRIAGE_TEXT = 20000;
 // apostrophe and single spaces, so a keyword matches however it was typed.
 export function normaliseTriageText(text: string) {
   let value = String(text || '');
-  // Cut a long message at the last space, never mid-word: half of "better"
-  // must not be read as "bet".
-  if (value.length > MAX_TRIAGE_TEXT) value = value.slice(0, MAX_TRIAGE_TEXT).replace(/\S*$/u, '');
+  if (value.length > MAX_TRIAGE_TEXT) {
+    // Never cut mid-word: half of "better" must not be read as "bet". Step
+    // back to the start of the cut word (one pass). Scripts written without
+    // spaces can be cut anywhere, and a "word" longer than 200 characters is
+    // not a word, so it is cut where it stands.
+    let end = MAX_TRIAGE_TEXT;
+    const breaks = (ch: string) => /\s/u.test(ch) || UNSPACED.test(ch);
+    if (!breaks(value[end])) {
+      const floor = end - 200;
+      while (end > floor && !breaks(value[end - 1])) end--;
+      if (end === floor) end = MAX_TRIAGE_TEXT;
+    }
+    value = value.slice(0, end);
+  }
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC')
     .toLowerCase().replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/\s+/g, ' ').trim();
 }
 
-// Scripts written without spaces between words: a word boundary means nothing.
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /** Whole words and phrases only: "bet" does not match "better". */
@@ -85,7 +97,7 @@ export function evaluateTriageRules(rules: TriageRule[], text: { subject: string
   return outcome;
 }
 
-type Sql = postgres.Sql<any> | postgres.TransactionSql<any>;
+export type Sql = postgres.Sql<any> | postgres.TransactionSql<any>;
 
 export async function loadTriageContext(sql: Sql, workspaceId: string, includeInactive = false) {
   const rules = await sql<(TriageRule & { status: string; name: string; display_id: string })[]>`

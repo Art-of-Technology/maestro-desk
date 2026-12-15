@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../lib/role-permissions.js';
 import { getDb } from '../lib/db.js';
-import { evaluateTriageRules, loadTriageContext, normaliseTriageText, MAX_TRIAGE_TAGS, MAX_TRIAGE_TEXT } from '../lib/triage-rules-engine.js';
+import { evaluateTriageRules, loadTriageContext, normaliseTriageText, MAX_TRIAGE_TAGS, MAX_TRIAGE_TEXT, type Sql } from '../lib/triage-rules-engine.js';
 
 // Keyword triage rules: brand configuration, like assignment rules. Everything
 // here needs admin.inboxes, and every query is scoped to the caller's brand.
@@ -46,7 +46,10 @@ function uniqueKeywords(keywords: string[]) {
 type Outcome = { set_category_key: string | null; set_priority_key: string | null; add_tags: string[] };
 // Only what the request changes is checked against the brand, so a rule whose
 // category was later switched off can still be renamed or turned off.
-async function outcomeError(sql: ReturnType<typeof getDb>, workspaceId: string, rule: Outcome, changed: (keyof Outcome)[]) {
+// Runs inside the transaction that saves the rule. The tags are locked until
+// it commits, so a tag cannot be renamed, merged or deleted in between: the
+// tag change waits, then finds the saved rule and updates it.
+async function outcomeError(sql: Sql, workspaceId: string, rule: Outcome, changed: readonly (keyof Outcome)[]) {
   if (!rule.set_category_key && !rule.set_priority_key && !rule.add_tags.length) return 'Choose a category, a priority or a tag for this rule to set.';
   if (rule.set_category_key && changed.includes('set_category_key')) {
     const [found] = await sql`select 1 from ticket_categories where workspace_id = ${workspaceId} and key = ${rule.set_category_key} and is_active`;
@@ -57,7 +60,7 @@ async function outcomeError(sql: ReturnType<typeof getDb>, workspaceId: string, 
     if (!found) return 'That priority does not exist for this brand.';
   }
   if (rule.add_tags.length && changed.includes('add_tags')) {
-    const found = await sql`select tag from tag_library where workspace_id = ${workspaceId} and tag in ${sql(rule.add_tags)}`;
+    const found = await sql`select tag from tag_library where workspace_id = ${workspaceId} and tag in ${sql(rule.add_tags)} for share`;
     if (found.length !== new Set(rule.add_tags).size) return 'Choose existing tags. Admins can create tags in Settings.';
   }
   return null;
@@ -82,20 +85,20 @@ triageRules.post('/', async (c) => {
     set_category_key: parsed.data.set_category_key ?? null, set_priority_key: parsed.data.set_priority_key ?? null,
     add_tags: [...new Set(parsed.data.add_tags ?? [])] };
   if (!rule.keywords.length) return c.json({ error: 'Add at least one keyword.' }, 400);
-  const problem = await outcomeError(sql, workspaceId, rule, ['set_category_key', 'set_priority_key', 'add_tags']);
-  if (problem) return c.json({ error: problem }, 400);
-  const row = await sql.begin(async tx => {
+  const result = await sql.begin(async tx => {
     // One brand's rules are created one at a time, so positions never clash.
     await tx`select pg_advisory_xact_lock(hashtextextended(${'triage-rules:' + workspaceId}, 0))`;
+    const problem = await outcomeError(tx, workspaceId, rule, ['set_category_key', 'set_priority_key', 'add_tags']);
+    if (problem) return { problem };
     const [{ n, last }] = await tx<{ n: number; last: number }[]>`
       select count(*)::int as n, coalesce(max(position), 0)::int as last from triage_rules where workspace_id = ${workspaceId}`;
-    if (n >= MAX_RULES) return null;
+    if (n >= MAX_RULES) return { problem: `A brand can have up to ${MAX_RULES} triage rules.` };
     const [created] = await tx`insert into triage_rules ${tx({ ...rule, workspace_id: workspaceId, display_id: nextDisplayId(), position: last + 1 })}
       returning ${tx(COLUMNS)}`;
-    return created;
+    return { row: created };
   });
-  if (!row) return c.json({ error: `A brand can have up to ${MAX_RULES} triage rules.` }, 400);
-  return c.json({ triage_rule: row }, 201);
+  if ('problem' in result) return c.json({ error: result.problem }, 400);
+  return c.json({ triage_rule: result.row }, 201);
 });
 
 // A starting point for an iGaming brand. Created switched off, so nothing
@@ -192,7 +195,7 @@ triageRules.patch('/:id', async (c) => {
     // The editor sends every field, so "changed" means the value differs.
     const changed = (['set_category_key', 'set_priority_key', 'add_tags'] as const)
       .filter(key => key in changes && JSON.stringify(changes[key]) !== JSON.stringify(current[key]));
-    const problem = await outcomeError(tx as never, workspaceId, { ...current, ...changes } as Outcome, changed);
+    const problem = await outcomeError(tx, workspaceId, { ...current, ...changes } as Outcome, changed);
     if (problem) return { status: 400 as const, error: problem };
     const [row] = await tx`update triage_rules set ${tx(changes)} where id = ${id} and workspace_id = ${workspaceId} returning ${tx(COLUMNS)}`;
     return { row };
