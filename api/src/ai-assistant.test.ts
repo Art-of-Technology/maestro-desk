@@ -140,8 +140,8 @@ dbTests('authenticated AI assistant', () => {
     expect(await balance()).toBe(1000000);
   });
 
-  it('accounts for drafts, summaries, translation, detection and chat by workspace and user', async () => {
-    const actions = ['draft', 'summarize', 'translate', 'detect_language', 'chat'];
+  it('accounts for drafts, summaries, translation and chat by workspace and user', async () => {
+    const actions = ['draft', 'summarize', 'translate', 'chat'];
     for (const action of actions) {
       const result = await request('/messages', { ...payload, action });
       expect(result.status).toBe(200);
@@ -151,38 +151,41 @@ dbTests('authenticated AI assistant', () => {
     const rows = await sql`select action, user_id, cost_usd_micro, outcome, failure_code from ai_usage_log where workspace_id = ${workspaceId}`;
     expect(rows.map(r => r.action).sort()).toEqual(actions.sort());
     expect(rows.every(r => r.user_id === userId && Number(r.cost_usd_micro) === cost)).toBe(true);
-    expect(rows.find(r => r.action === 'detect_language')).toMatchObject({ outcome: 'indeterminate', failure_code: 'unsupported_response' });
-    expect(rows.filter(r => r.action !== 'detect_language').every(r => r.outcome === null && r.failure_code === null)).toBe(true);
+    expect(rows.every(r => r.outcome === null && r.failure_code === null)).toBe(true);
     const [other] = await sql`select ai_credits_micro from workspaces where id = ${otherWorkspaceId}`;
     expect(Number(other.ai_credits_micro)).toBe(1000000);
   });
 
-  it('reports blocked and provider-failed detections while refunding provider failures', async () => {
-    const detection = { ...payload, action: 'detect_language' };
+  it('detects language itself: no provider call, no credit, and the outcome is reported', async () => {
+    const detect = (content: string) => request('/messages', { ...payload, action: 'detect_language', messages: [{ role: 'user', content }] });
+    // Zero credit and a broken provider would both have blocked detection before.
     await sql`update workspaces set ai_credits_micro = 0 where id = ${workspaceId}`;
-    expect((await request('/messages', detection)).status).toBe(402);
+    createSpy.mockImplementation(async () => { throw new Error('provider must not be called'); });
+    const spanish = await detect('Necesito ayuda para cambiar la dirección de correo electrónico de mi cuenta.');
+    expect(spanish.status).toBe(200);
+    expect(await spanish.json()).toEqual({ text: 'Spanish', model: 'built-in', cost_micro: 0 });
+    const unknown = await detect('TK-12345');
+    expect(unknown.status).toBe(200);
+    expect((await unknown.json() as { text: string }).text).toBe('Unknown');
     expect(createSpy).not.toHaveBeenCalled();
-    await sql`update workspaces set ai_credits_micro = 1000000 where id = ${workspaceId}`;
-    createSpy.mockImplementation(async () => { throw new Error('secret-key-do-not-echo'); });
-    const failed = await request('/messages', detection);
-    expect(failed.status).toBe(502);
-    expect(await failed.text()).not.toContain('secret-key-do-not-echo');
-    expect(await balance()).toBe(1000000);
-    const rows = await sql`select outcome, failure_code, cost_usd_micro::int from ai_usage_log
+    expect(await balance()).toBe(0);
+    const rows = await sql`select model, user_id, outcome, failure_code, cost_usd_micro::int from ai_usage_log
       where workspace_id = ${workspaceId} order by created_at`;
-    expect(rows.map(row => ({ outcome: row.outcome, failure_code: row.failure_code, cost_usd_micro: row.cost_usd_micro }))).toEqual([
-      { outcome: 'failure', failure_code: 'insufficient_credit', cost_usd_micro: 0 },
-      { outcome: 'failure', failure_code: 'provider_error', cost_usd_micro: 0 },
+    expect(rows.map(row => ({ ...row }))).toEqual([
+      { model: 'built-in', user_id: userId, outcome: 'success', failure_code: null, cost_usd_micro: 0 },
+      { model: 'built-in', user_id: userId, outcome: 'indeterminate', failure_code: 'unknown_language', cost_usd_micro: 0 },
     ]);
     const report = await app.request('/api/v1/reports/language-detection?range=30d', {
       headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': workspaceId },
     });
     expect(report.status).toBe(200);
     expect(report.headers.get('Cache-Control')).toBe('no-store');
-    expect((await report.json() as any).summary).toMatchObject({ attempts: 2, failures: 2, providerFailures: 1, failureRate: 100 });
+    expect((await report.json() as any).summary).toMatchObject({ attempts: 2, failures: 1, providerFailures: 0, indeterminate: 1, failureRate: 50 });
     expect((await app.request('/api/v1/reports/language-detection?range=365d', {
       headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': workspaceId },
     })).status).toBe(400);
+    // Another brand's member still cannot use it.
+    expect((await request('/messages', { ...payload, action: 'detect_language' }, otherWorkspaceId)).status).toBe(403);
   });
 
   it('reserves credit atomically so concurrent calls cannot spend the same balance', async () => {

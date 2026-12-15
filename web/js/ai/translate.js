@@ -20,7 +20,6 @@ import { TICKETS, CUSTOMERS } from '../core/data.js';
 import { suggestedCustomerLanguage } from '../tickets/jurisdiction-language.js';
 import { CURRENT_TICKET } from '../core/state.js';
 import { callClaude } from './client.js';
-import { LANGUAGE_DETECTION_PROMPT } from './language-detection-prompt.js';
 import { translateFormatted } from './formatted-translation.js';
 import { messageTranslationRequest, translationScope } from './translation-cache.js';
 import { openTicket } from '../tickets/detail.js';
@@ -99,8 +98,8 @@ export async function detectLanguage(text, request = callClaude, throwErrors = f
   const sample = String(text || '').slice(0, 600);
   if (!sample.trim()) return null;
   try {
+    // The server works this out itself; no AI provider or credit is involved.
     const { text: out } = await request({
-      system: LANGUAGE_DETECTION_PROMPT,
       messages: [{ role: 'user', content: sample }],
       maxTokens: 30,
       action: 'detect_language',
@@ -316,9 +315,16 @@ export async function prepareCustomerReply(t, text, html, request = callClaude) 
     return { translation: text, translationHtml: html, translatedTo: null, replyLanguage: language };
   }
   if (!t.autoTranslateReplies) {
-    // Detection returns null on provider failure unless throwErrors is explicitly enabled.
-    const replyLanguage = await detectLanguage(text, request, false, t._uuid);
-    if (!replyLanguage) throw new Error('Could not detect the reply language. Your draft has been kept. Check AI credit and try again.');
+    // A short draft ("Done, thanks") has too little text to judge. It is still
+    // sent as written, with no language label: the sender is asked to confirm
+    // it, and the email wrapper keeps its saved wording. Guessing a language
+    // here would translate the wrapper around a body in another language.
+    let replyLanguage;
+    try { replyLanguage = await detectLanguage(text, request, true, t._uuid); }
+    catch (error) {
+      if (error?.status === 0) throw error;
+      throw new Error('Could not check the reply language. Your draft has been kept. Try again.');
+    }
     return { translation: text, translationHtml: html, translatedTo: null, replyLanguage };
   }
   const language = await ensureCustomerLanguage(t);
@@ -326,7 +332,8 @@ export async function prepareCustomerReply(t, text, html, request = callClaude) 
   const writtenLanguage = await detectLanguage(text, request, true, t._uuid);
   if (writtenLanguage === language) return { translation: text, translationHtml: html, translatedTo: null, replyLanguage: writtenLanguage };
   const result = html ? await translateFormatted(html, language, request) : await translateText(text, language, request);
-  if (result.error || !result.translation?.trim()) throw new Error('Could not translate the reply. Your draft has been kept. Try again before sending.');
+  // Translation is the part that needs AI credit; say why when it is refused.
+  if (result.error || !result.translation?.trim()) throw new Error(`Could not translate the reply. Your draft has been kept. ${result.error || 'Try again before sending.'}`);
   return { ...result, translatedTo: language, replyLanguage: language };
 }
 

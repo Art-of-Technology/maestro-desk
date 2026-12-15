@@ -230,21 +230,20 @@ publicRoutes.post('/:slug/tickets', async (c) => {
   }, 201);
 });
 
-// ─── POST /:slug/kb-suggest — AI-rank KB articles for a question ─────────
+// ─── POST /:slug/kb-suggest — suggest KB articles for a question ─────────
 //
 // The portal calls this after the customer fills in subject + body to
 // suggest articles that might let them self-serve. Returns
-// { suggestions: [{ article_id, confidence, reason }] } — display_ids
-// matching the workspace's KB. Empty list when no good match OR when
-// the workspace's AI budget is exhausted (graceful degrade — portal
-// just shows "submit a request" without the suggestions panel).
+// { suggestions: [{ article_id }] } — display_ids matching the workspace's
+// KB, best match first. Empty list when nothing matches well enough (the
+// portal then just shows "submit a request" without the suggestions panel).
 const PostSuggest = z.object({
   question: z.string().min(8).max(4000),
 });
 
 publicRoutes.post('/:slug/kb-suggest', async (c) => {
-  // Each call is an LLM request — rate-limit per IP to cap cost abuse.
-  // Fail CLOSED: a DB outage must not open the door to unbounded LLM spend.
+  // A keyword search, with no AI call. Still rate-limited per IP, because the
+  // endpoint is public and each call runs a search across the brand's articles.
   const limited = await enforceRateLimit(c, { name: 'portal-kb-suggest', max: 20, windowSeconds: 600, failClosed: true });
   if (limited) return limited;
   const ws = await resolveWorkspace(c.req.param('slug'));

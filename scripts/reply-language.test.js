@@ -147,12 +147,19 @@ test('late detection cannot cross workspaces', async () => {
   const task=tx.ensureCustomerLanguage(t); await Promise.resolve(); scope='other'; release(); await task;
   expect(t.detectedCustomerLang).toBeNull();
 });
-test('as-written replies detect the branding language and keep the draft on detection failure', async () => {
+test('as-written replies detect the branding language and still send when it cannot be judged', async () => {
   const t=fixture(); tickets.push(t); tx.initialiseReplyLanguage(t); tx.toggleAutoTranslateReplies('T1',false);
   let res=await tx.prepareCustomerReply(t,'Hello','<p>Hello</p>');
   expect(calls).toBe(1); expect(res.translation).toBe('Hello'); expect(res.replyLanguage).toBe('Spanish');
   tx.setCustomerLanguage('T1','Spanish'); failure=true;
-  await expect(tx.prepareCustomerReply(t,'Hello','<p>Hello</p>')).rejects.toThrow('Could not detect the reply language');
+  // Too short to judge: sent as written with no language label, so the
+  // sender is asked to confirm it and the email wrapper is not translated.
+  answer='Unknown'; failure=false;
+  res=await tx.prepareCustomerReply(t,'Ok','<p>Ok</p>');
+  expect(res.translation).toBe('Ok'); expect(res.translatedTo).toBeNull(); expect(res.replyLanguage).toBeNull();
+  calls=1; failure=true;
+  // A failed check keeps the draft and says so, without blaming AI credit.
+  await expect(tx.prepareCustomerReply(t,'Hello','<p>Hello</p>')).rejects.toThrow('Could not check the reply language');
   expect(calls).toBe(2);
 });
 
@@ -187,7 +194,8 @@ test('subject and substantive body share the bounded sample with body precedence
   expect(requests[0].messages[0].content).toContain('Subject: English subject');
   expect(requests[0].messages[0].content).toContain('Body: Necesito ayuda');
   expect(requests[0].messages[0].content.length).toBeLessThanOrEqual(600);
-  expect(requests[0].system).toContain('Prefer substantive body text');
+  // The server judges the language itself, so no AI instructions are sent.
+  expect(requests[0].system).toBeUndefined();
 });
 test('empty subject and body stay unknown without a request', async () => {
   const t={...fixture(),subject:'  ',msgs:[]};

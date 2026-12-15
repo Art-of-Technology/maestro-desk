@@ -1,9 +1,20 @@
 # AI setup
 
 Respovia uses the server's `ANTHROPIC_API_KEY` for drafts, summaries,
-translation, language detection, workspace chat, triage, sentiment and KB
-suggestions. Browser AI requests use the existing session and workspace
+translation, workspace chat, triage, sentiment and KB suggestions. Browser AI requests use the existing session and workspace
 headers. The browser does not receive the provider key.
+
+## Built-in features (no AI provider, no credit)
+
+- **Language detection** runs on the API server (`detectLanguageLocal` in
+  `api/src/lib/language-detection.ts`). It needs no provider key and no
+  workspace credit, so it keeps working when AI credit runs out. The browser
+  still calls `/api/v1/ai/messages` with `action: 'detect_language'`; the
+  server answers it directly and records only the outcome in `ai_usage_log`
+  (model `built-in`, cost 0) for the Insights reliability report.
+- Text too short to judge (a name, a greeting, a reference) and languages
+  outside the supported list return `Unknown`; the agent then chooses the
+  language. Malay is reported as Indonesian.
 
 ## Production setup
 
@@ -87,3 +98,18 @@ The browser's content security policy no longer permits direct Anthropic calls.
 - Production key validity, provider billing and per-brand balances have **not**
   been verified. Production access is not configured in this session. No
   production deployment or credit change has been made.
+
+## Similar replies (built-in search)
+
+- The **Similar replies** button lists past replies to similar questions from
+  resolved and closed tickets of the same brand and market
+  (`GET /api/v1/tickets/:id/previous-replies`). It is a keyword search in
+  Postgres: no provider call and no workspace credit, so it works with zero
+  credit. It needs the `tickets.view_all` permission, not `tools.ai`.
+- **Use this reply** inserts the text through the template preview, so
+  placeholders such as `{name}` must be filled in first.
+- **Write with AI** (`similar_reply`) still drafts a new reply from those
+  matches and still costs credit. The two paid search steps
+  (`reply_search_expand`, `reply_search_rank`) were removed.
+- Keyword search only finds history that shares words with the question. It
+  does not match across languages or very different wording.

@@ -47,15 +47,17 @@ test('composer exposes the former Tools actions directly with accessible icon la
   }
   expect(html).toContain('data-action="td.macroPanel"');
   expect(html).toContain('data-action="td.macroModal"');
-  expect(html).toContain('data-verb="similar"');
+  expect(html).toContain('data-action="td.similarReplies"');
+  // Listing past replies is free, so it must not depend on the AI permission.
+  expect(html).toMatch(/data-permission="tickets\.view_all" data-action="td\.similarReplies"/);
   for (const token of ['name', 'ticket', 'brand', 'agent']) expect(html).toContain(`data-token="{${token}}"`);
 });
 
 test('composer icons preserve reply, note, demo and admin visibility rules', () => {
-  expect(replyTools('reply', false)).toContain('data-verb="similar"');
+  expect(replyTools('reply', false)).toContain('data-action="td.similarReplies"');
   expect(replyTools('reply', false)).not.toContain('data-action="td.saveTemplate"');
   for (const html of [replyTools('note'), replyTools('reply', true, false)]) {
-    expect(html).not.toContain('data-verb="similar"');
+    expect(html).not.toContain('data-action="td.similarReplies"');
     expect(html).not.toContain('data-action="td.saveTemplate"');
     expect(html).toContain('data-action="td.macroPanel"');
     expect(html).toContain('data-token="{name}"');

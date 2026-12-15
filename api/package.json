@@ -20,6 +20,7 @@
     "@vercel/functions": "^3.6.3",
     "aws4fetch": "^1.0.20",
     "better-auth": "1.7.14",
+    "eld": "2.1.1",
     "fflate": "^0.8.3",
     "hono": "^4.13.18",
     "nodemailer": "^10.2.1",
