@@ -11,15 +11,17 @@ import { aiAction } from './reply.js';
 
 // The list on screen, kept so "Use this reply" never trusts text from the DOM.
 let shown = { ticketId: null, examples: [] };
-let loading = false;
+// Only the latest search may paint; an earlier one that is still running is ignored.
+let latestSearch = 0;
 
 function listHtml(ticketId, examples) {
-  const ai = can('tools.ai')
-    ? `<button type="button" class="btn btn-sm" data-action="previousReplies.writeWithAi" data-ticket-id="${window.escAttr(ticketId)}">Write with AI</button>` : '';
+  // "Write with AI" drafts from these same matches, so it is pointless without any.
   if (!examples.length) {
     return `<p>No similar questions were found in resolved or closed tickets for this brand and market.</p>
-      <p style="color:var(--ink3)">The search matches words in the customer's question, so it will not find replies written in another language or worded very differently.</p>${ai}`;
+      <p style="color:var(--ink3)">The search matches words in the customer's question, so it will not find replies written in another language or worded very differently.</p>`;
   }
+  const ai = can('tools.ai')
+    ? `<button type="button" class="btn btn-sm" data-action="previousReplies.writeWithAi" data-ticket-id="${window.escAttr(ticketId)}">Write with AI</button>` : '';
   return `<p>Past replies to similar questions, found by matching words in the customer's question. Check each one before sending: it may contain outdated advice.</p>
     ${examples.map((e, i) => `<div class="previous-reply" style="border:1px solid var(--rule);border-radius:8px;padding:12px;margin:12px 0">
       <div style="font-weight:600">${window.escHtml(e.id)} · ${window.escHtml(e.title)}</div>
@@ -31,25 +33,26 @@ function listHtml(ticketId, examples) {
 
 export async function showPreviousReplies(ticketId) {
   const ticket = TICKETS.find(x => x.id === ticketId);
-  if (!ticket?._uuid || loading) return;
+  if (!ticket?._uuid) return;
   const workspace = getWorkspaceId(), jwt = getJwt();
-  loading = true;
+  const search = ++latestSearch;
   shown = { ticketId, examples: [] };
   showModal('Similar replies', '<p id="previous-replies-status" role="status">Looking for similar replies…</p>', null, null, true);
   const status = document.getElementById('previous-replies-status');
-  let body;
+  let body, examples = [];
   try {
     const result = await apiGet(`/api/v1/tickets/${ticket._uuid}/previous-replies`);
     if (!Array.isArray(result?.examples)) throw new Error('Unexpected response');
-    shown = { ticketId, examples: result.examples.filter(e => e && typeof e.reply === 'string' && e.reply.trim()).slice(0, 5) };
-    body = listHtml(ticketId, shown.examples);
+    examples = result.examples.filter(e => e && typeof e.reply === 'string' && e.reply.trim()).slice(0, 5);
+    body = listHtml(ticketId, examples);
   } catch (error) {
     body = `<p role="alert">${window.escHtml(error?.status === 403 ? 'Your role does not allow viewing other tickets.'
       : error?.status === 429 ? 'Too many searches. Wait a minute, then try again.'
       : 'Could not load similar replies. Your draft has not changed. Try again.')}</p>`;
-  } finally { loading = false; }
+  }
   // Only paint into the modal this search opened, for the same signed-in brand.
-  if (workspace !== getWorkspaceId() || jwt !== getJwt()) return;
+  if (search !== latestSearch || workspace !== getWorkspaceId() || jwt !== getJwt()) return;
+  shown = { ticketId, examples };
   const host = status?.isConnected ? status.closest('.modal-body') : null;
   if (host && status === document.getElementById('previous-replies-status')) host.innerHTML = body;
 }

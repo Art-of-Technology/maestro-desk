@@ -4,7 +4,16 @@ export type ReplyTicket = { id: string; display_id: string; subject: string; bra
   jurisdiction: string | null; first_name: string; last_name: string; email: string | null;
   mobile: string | null; username: string | null; maestro_user_id: string | null; vip_tier: string | null };
 
-const STOP = new Set('the and for that this with have from your you can please help hello thanks thank would could about ticket reply customer'.split(' '));
+// Words that say nothing about the topic. Keyword overlap is the only
+// relevance check, so everyday words in the main customer languages must not
+// count as a match ("que" and "para" are in almost every Spanish message).
+const STOP = new Set(('the and for that this with have from your you can please help hello thanks thank would could about ticket reply customer '
+  + 'are was were has had not but they them their there here what when where which who why how any all some more very just also still been being will into out get got did does our its his her him she now yet than then too one two '
+  + 'que para por con una uno los las del como pero mas esta este esto estoy tengo tiene hola gracias favor porque cuando donde hace hago puedo quiero muy sin sus mis nos ser son fue hay '
+  + 'não nao uma com por mas como para dos das isso este esta estou tenho tem obrigado obrigada ola olá meu minha seu sua foi são sao pois quando onde '
+  + 'les des une est pas pour que qui dans sur avec mon mes vous nous mais comme bonjour merci suis ont ete été cette sont tout plus '
+  + 'der die das und ist nicht ich sie mit ein eine den dem auf fur für von mein meine habe hat wie aber auch noch bitte hallo danke sind wurde kann '
+  + 'che non per con una sono gli del della mio mia ciao grazie come anche questo questa perche perché ho ha').split(' '));
 export function replyTerms(text: string) {
   return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,40}/gu) || []).filter(t => !STOP.has(t)))].slice(0, 30);
 }
@@ -15,7 +24,10 @@ export function rankReplies<T extends { subject: string; question: string }>(que
   return rows.map(row => {
     const words = new Set(replyTerms(`${row.subject} ${row.question}`));
     return { ...row, score: terms.filter(t => words.has(t)).length };
-  }).filter(row => row.score >= Math.max(2, Math.ceil(terms.length * 0.3)))
+  // A short question needs most of its words to match. A long message (with
+  // a signature or quoted history) shares only a few topic words with a past
+  // ticket on the same issue, so the bar stops rising at four.
+  }).filter(row => row.score >= Math.min(4, Math.max(2, Math.ceil(terms.length * 0.3))))
     .sort((a, b) => b.score - a.score).slice(0, 3);
 }
 

@@ -47,6 +47,10 @@ test('no matches and failures are explained; AI writing is offered only with the
   response = { examples: [] };
   await showPreviousReplies('TK-test');
   expect(modal.host.innerHTML).toContain('No similar questions were found');
+  // Writing with AI drafts from the matches, so it is not offered without any.
+  expect(modal.host.innerHTML).not.toContain('previousReplies.writeWithAi');
+  response = { examples: [{ id: 'TK-9', title: 'Old', question: 'q', reply: 'r' }] };
+  await showPreviousReplies('TK-test');
   expect(modal.host.innerHTML).toContain('previousReplies.writeWithAi');
   await actions['previousReplies.writeWithAi']({ ticketId: 'TK-test' });
   expect(aiCalls.at(-1)).toEqual(['TK-test', 'similar']);
@@ -59,6 +63,23 @@ test('no matches and failures are explained; AI writing is offered only with the
   expect(modal.host.innerHTML).toContain('Could not load similar replies');
   await actions['previousReplies.use']({ ticketId: 'TK-test', index: '0' });
   expect(inserted.length).toBe(1);
+});
+
+test('a second search replaces one that is still running', async () => {
+  permissions = new Set(['tools.ai']);
+  let release;
+  response = { examples: [{ id: 'TK-slow', title: 'Slow', question: 'q', reply: 'slow reply' }] };
+  const slow = { then: resolve => { release = () => resolve({ examples: [{ id: 'TK-slow', title: 'Slow', question: 'q', reply: 'slow reply' }] }); } };
+  response = slow;
+  const first = showPreviousReplies('TK-test');
+  response = { examples: [{ id: 'TK-fast', title: 'Fast', question: 'q', reply: 'fast reply' }] };
+  await showPreviousReplies('TK-test');
+  expect(modal.host.innerHTML).toContain('TK-fast');
+  release(); await first;
+  expect(modal.host.innerHTML).toContain('TK-fast');
+  expect(modal.host.innerHTML).not.toContain('TK-slow');
+  await actions['previousReplies.use']({ ticketId: 'TK-test', index: '0' });
+  expect(inserted.at(-1)[1].text).toBe('fast reply');
 });
 
 test('a result that arrives after the brand changed is not shown', async () => {

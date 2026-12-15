@@ -9,6 +9,16 @@ it('requires meaningful overlap and ranks query/response pairs', () => {
     { id: 2, subject: 'bonus missing', question: 'spin reward missing' }];
   expect(rankReplies('bank transfer withdrawal delayed', rows).map(r => r.id)).toEqual([1]);
 });
+it('finds a past ticket for a long message and ignores everyday words in other languages', () => {
+  // A long message (signature, quoted history) shares only a few topic words.
+  const long = 'withdrawal pending bank transfer ' + Array.from({ length: 40 }, (_, i) => 'filler' + i).join(' ');
+  expect(rankReplies(long, [{ id: 1, subject: 'withdrawal pending', question: 'my bank transfer has not arrived' }]).map(r => r.id)).toEqual([1]);
+  expect(rankReplies(long, [{ id: 2, subject: 'withdrawal question', question: 'bonus terms' }])).toEqual([]);
+  // Shared filler words are not a match; shared topic words are.
+  const spanish = 'No puedo retirar, que hago para cobrar';
+  expect(rankReplies(spanish, [{ id: 3, subject: 'Bono de bienvenida', question: 'que hago para activar el bono' }])).toEqual([]);
+  expect(rankReplies(spanish, [{ id: 4, subject: 'No puedo retirar', question: 'quiero cobrar mi saldo' }]).map(r => r.id)).toEqual([4]);
+});
 it('removes known customer details without replacing substrings in ordinary words', () => {
   const text = genericDetails('Hi Ann Lee. Annex: ann@example.com, TK-123, https://site.test/private/123, 123456789.',
     { first_name: 'Ann', last_name: 'Lee', email: 'ann@example.com' }, 'TK-123');
