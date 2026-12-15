@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 
 (process.env.RUN_DB_TESTS ? describe : describe.skip)('knowledge article permissions', () => {
   let app: typeof import('./index.js').default;
@@ -126,24 +126,62 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
     expect(await stamp()).not.toBe(edited);
   });
 
-  it('retrieves a bounded set of matching published entries with full game URLs', async () => {
-    const { suggestedKnowledgeArticles } = await import('./lib/knowledge-context.js');
-    const link = 'https://www.spacecasino.com/en-ca/games/netent/quasarfixture-special/123';
-    const rows = Array.from({ length: 150 }, (_, i) => ({ workspace_id: workspaces[0], display_id: 'SEARCH-' + i,
-      title: i === 0 ? '[en-ca] quasarfixture special' : i < 30 ? `quasarfixture ${i}` : `Unrelated ${i}`,
-      body: i === 0 ? link : 'Unrelated information. '.repeat(40), category: 'Games · en-ca', status: 'published' }));
-    await sql`insert into kb_articles ${sql(rows)}`;
-    await sql`insert into kb_articles (workspace_id,display_id,title,body,status) values
-      (${workspaces[0]},'SEARCH-DRAFT','quasarfixture special','Draft secret','draft'),
-      (${workspaces[1]},'SEARCH-OTHER','quasarfixture special','Other workspace secret','published')`;
-    const result = await suggestedKnowledgeArticles(workspaces[0], 'quasarfixture special');
-    expect(result).toHaveLength(12);
-    expect(result[0].body).toBe(link);
-    expect(result.some(a => a.display_id === 'SEARCH-DRAFT' || a.display_id === 'SEARCH-OTHER')).toBe(false);
-    expect(result.every(a => a.title.includes('quasarfixture') && a.body.length <= 600)).toBe(true);
-    expect(JSON.stringify(result).length).toBeLessThan(JSON.stringify(rows).length / 5);
-    expect(await suggestedKnowledgeArticles(workspaces[0], 'zzznomatchingterm')).toHaveLength(0);
-    expect(await suggestedKnowledgeArticles(workspaces[0], '!?')).toHaveLength(0);
+  it('suggests portal articles by keyword, with no AI call, credit or cross-brand leak', async () => {
+    const { suggestKbForQuestion } = await import('./lib/kb-suggest.js');
+    const { anthropic } = await import('./lib/anthropic.js');
+    const provider = spyOn(anthropic.messages, 'create').mockImplementation((() => { throw new Error('provider must not be called'); }) as never);
+    const ws = workspaces[0];
+    await sql`update workspaces set ai_credits_micro = 0 where id = ${ws}`;
+    await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
+      (${ws},'SUG-TITLE','Quasarfixture withdrawal delays','Why a payout can take longer.','Payments','published'),
+      (${ws},'SUG-BODY','Payment timings','A quasarfixture withdrawal is reviewed within a day.','Payments','published'),
+      (${ws},'SUG-ONE','Quasarfixture bonus terms','Wagering rules.','Bonuses','published'),
+      (${ws},'SUG-FILLER','What has changed','Source: none. Language: en. Jurisdiction: Not specified. This has not been done.','Help','published'),
+      (${ws},'SUG-DRAFT','Quasarfixture withdrawal draft','Draft secret','Payments','draft'),
+      (${workspaces[1]},'SUG-OTHER','Quasarfixture withdrawal','Other brand secret','Payments','published')`;
+    try {
+      const ids = async (question: string) => (await suggestKbForQuestion({ workspaceId: ws, question })).suggestions.map(s => s.article_id);
+      const question = 'My quasarfixture withdrawal has not arrived';
+      // Two shared topic words are needed; a word in the title counts twice.
+      expect(await ids(question)).toEqual(['SUG-TITLE', 'SUG-BODY']);
+      // More shared words outrank a title match.
+      expect((await ids('quasarfixture withdrawal reviewed within payment'))[0]).toBe('SUG-BODY');
+      // A one-word question may match on that word alone.
+      expect((await ids('quasarfixture')).sort()).toEqual(['SUG-BODY', 'SUG-ONE', 'SUG-TITLE']);
+      // Filler words and the imported-article header are not a match.
+      expect(await ids('Why has this not been specified? What is the source language')).toEqual([]);
+      expect(await ids('zzznomatchingterm please')).toEqual([]);
+      expect(await ids('!?')).toEqual([]);
+
+      // One market among the matches (a single-market brand): kept.
+      await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
+        (${ws},'SUG-CA','[en-ca] Quasarfixture withdrawal limits','Canada only.','Payments · en-ca','published')`;
+      expect(await ids(question)).toContain('SUG-CA');
+      // Several markets: which one applies is unknown, so none is suggested,
+      // including an article where only one of its sources names a market.
+      const [multi] = await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
+        (${ws},'SUG-MULTI','Quasarfixture withdrawal rules','Rules.','Payments','published') returning id`;
+      await sql`insert into knowledge_sources (workspace_id,article_id,kind,title,locator,fingerprint,jurisdiction) values
+        (${ws},${multi.id},'url','Rules DE','https://example.test/rules-de',${'sug-de-' + ws},'DE'),
+        (${ws},${multi.id},'url','Rules','https://example.test/rules',${'sug-any-' + ws},'')`;
+      await sql`insert into kb_articles (workspace_id,display_id,title,body,category,status) values
+        (${ws},'SUG-GB','[en-gb] Quasarfixture withdrawal limits','UK only.','Payments · en-gb','published')`;
+      expect(await ids(question)).toEqual(['SUG-TITLE', 'SUG-BODY']);
+
+      // The public portal route returns the same ids and nothing else.
+      const [{ slug }] = await sql`select slug from workspaces where id = ${ws}`;
+      const portal = await app.request(`/api/v1/public/${slug}/kb-suggest`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
+      expect(portal.status).toBe(200);
+      expect(await portal.json()).toEqual({ suggestions: [{ article_id: 'SUG-TITLE' }, { article_id: 'SUG-BODY' }] });
+      expect(provider).not.toHaveBeenCalled();
+      const [log] = await sql`select count(*)::int as n from ai_usage_log where workspace_id = ${ws} and action = 'kb_suggest'`;
+      expect(log.n).toBe(0);
+    } finally {
+      provider.mockRestore();
+      await sql`delete from knowledge_sources where workspace_id = ${ws} and fingerprint like 'sug-%'`;
+      await sql`delete from kb_articles where display_id like 'SUG-%' and workspace_id in ${sql(workspaces)}`;
+    }
   });
 
   it('keeps reading, viewing and helpfulness voting available to members', async () => {
