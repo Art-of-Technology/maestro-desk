@@ -1,4 +1,4 @@
-import { genericDetails, keywordExamples, previousReplyMaterial, searchReplyHistory } from './previous-replies.js';
+import { genericDetails, keywordExamples, previousReplyMaterial, revalidateReplyExamples, searchReplyHistory } from './previous-replies.js';
 
 /**
  * Past replies to questions like the one on this ticket.
@@ -16,5 +16,12 @@ export async function meaningfulReplies(workspaceId: string, ticketId: string) {
   const safeQuery = genericDetails(context.query, context.ticket, context.ticket.display_id)
     .replace(/\{[a-z_]+\}/g, '').slice(0, 2000);
   const examples = keywordExamples(safeQuery, await searchReplyHistory(workspaceId, context.ticket, safeQuery));
-  return { ...context, examples };
+  // The search can take seconds. Check again before anything is returned: the
+  // ticket may have changed, or a source customer may have been erased or a
+  // source reply edited or deleted in the meantime.
+  const current = await previousReplyMaterial(workspaceId, ticketId, false);
+  if (!current) return null;
+  if (current.query !== context.query || current.ticket.brand !== context.ticket.brand
+    || current.ticket.jurisdiction !== context.ticket.jurisdiction) return { ...current, examples: [] };
+  return { ...current, examples: await revalidateReplyExamples(workspaceId, current.ticket, examples) };
 }

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { genericDetails, rankReplies, previousReplyMaterial, searchReplyHistory } from './lib/previous-replies.js';
+import * as history from './lib/previous-replies.js';
 import * as feedback from './lib/reply-feedback.js';
 import { historicalReferences } from './lib/reply-evidence.js';
 
@@ -136,7 +137,8 @@ it('removes known customer details without replacing substrings in ordinary word
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     const data: any = await res.json();
     expect(data.examples.map((e: any) => e.id)).toEqual(['TK-match']);
-    expect(Object.keys(data.examples[0]).sort()).toEqual(['id', 'question', 'reply', 'title']);
+    expect(Object.keys(data.examples[0]).sort()).toEqual(['id', 'question', 'reply', 'title', 'truncated']);
+    expect(data.examples[0].truncated).toBe(false);
     // Other customers' details arrive as placeholders the agent must fill in.
     expect(data.examples[0].reply).toContain('{name}');
     expect(JSON.stringify(data)).not.toContain('Alice');
@@ -150,6 +152,34 @@ it('removes known customer details without replacing substrings in ordinary word
     // An erased customer's replies are never offered.
     await sql`update customers set erased_at=now() where id=(select customer_id from tickets where id=${fixtures.match})`;
     expect((await (await list()).json() as any).examples).toEqual([]);
+  });
+  it('checks again after the search: an erasure or a ticket change during it returns nothing', async () => {
+    const list = () => app.request(`/api/v1/tickets/${target}/previous-replies`, { headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': ws } });
+    const original = history.searchReplyHistory;
+    let during: () => Promise<unknown> = async () => {};
+    const search = spyOn(history, 'searchReplyHistory').mockImplementation(async (...args) => {
+      const found = await original(...args);
+      await during();
+      return found;
+    });
+    try {
+      expect((await (await list()).json() as any).examples.map((e: any) => e.id)).toEqual(['TK-match']);
+      during = () => sql`update customers set erased_at=now() where id=(select customer_id from tickets where id=${fixtures.match})`;
+      expect((await (await list()).json() as any).examples).toEqual([]);
+      await sql`update customers set erased_at=null where id=(select customer_id from tickets where id=${fixtures.match})`;
+      during = () => sql`update tickets set subject='bank transfer withdrawal delayed again' where id=${target}`;
+      expect((await (await list()).json() as any).examples).toEqual([]);
+    } finally { search.mockRestore(); }
+  });
+  it('marks a reply that is longer than the stored excerpt', async () => {
+    const [reply] = await sql`select id, body from ticket_messages where ticket_id=${fixtures.match} and role='agent'`;
+    await sql`update ticket_messages set body=${'Check your bank transfer. ' + 'More detail. '.repeat(400) + 'Final sentence.'} where id=${reply.id}`;
+    try {
+      const res = await app.request(`/api/v1/tickets/${target}/previous-replies`, { headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': ws } });
+      const [example] = (await res.json() as any).examples;
+      expect(example.truncated).toBe(true);
+      expect(example.reply).not.toContain('Final sentence.');
+    } finally { await sql`update ticket_messages set body=${reply.body} where id=${reply.id}`; }
   });
   it('only shows other tickets to roles that may view all tickets', async () => {
     const [admin] = await sql`select role_id from workspace_members where workspace_id=${ws} and user_id=${user}`;

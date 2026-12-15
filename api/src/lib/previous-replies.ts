@@ -67,15 +67,17 @@ export async function previousReplyMaterial(workspaceId: string, ticketId: strin
   return { ticket, query, messages: messages.reverse(), examples };
 }
 
+// `truncated`: the stored reply is longer than the excerpt held here, so the
+// excerpt must not be reused as a complete customer reply.
 export type ReplyExample = { id: string; title: string; question: string; reply: string;
-  questionId: string; replyId: string };
+  questionId: string; replyId: string; truncated?: boolean };
 type ReplyRow = { display_id: string; subject: string; question: string; reply: string;
-  question_id: string; reply_id: string; first_name: string; last_name: string;
+  question_id: string; reply_id: string; reply_truncated: boolean; first_name: string; last_name: string;
   email: string | null; mobile: string | null; username: string | null };
 function redactExample(r: ReplyRow): ReplyExample {
   return { id: r.display_id, title: genericDetails(r.subject, r, r.display_id).slice(0, 300),
     question: genericDetails(r.question, r, r.display_id), reply: genericDetails(r.reply, r, r.display_id),
-    questionId: r.question_id, replyId: r.reply_id };
+    questionId: r.question_id, replyId: r.reply_id, truncated: r.reply_truncated };
 }
 export function keywordExamples(query: string, examples: ReplyExample[]) {
   return rankReplies(query, examples.map(e => ({ ...e, subject: e.title })))
@@ -117,10 +119,10 @@ export async function searchReplyHistory(workspaceId: string, ticket: ReplyTicke
         select id,ticket_id,created_at,max(score) as score from hits group by id,ticket_id,created_at
       )
       select t.display_id,t.subject,t.first_name,t.last_name,t.email,t.mobile,t.username,
-        q.id as question_id,r.id as reply_id,left(q.body,2000) as question,r.body as reply
+        q.id as question_id,r.id as reply_id,left(q.body,2000) as question,r.body as reply,r.truncated as reply_truncated
       from distinct_hits h join eligible t on t.id=h.ticket_id
       join ticket_messages q on q.id=h.id and q.workspace_id=${workspaceId}
-      join lateral (select id,left(body,4000) as body from ticket_messages
+      join lateral (select id,left(body,4000) as body,char_length(body)>4000 as truncated from ticket_messages
         where workspace_id=${workspaceId} and ticket_id=t.id and role='agent' and cardinality(forwarded_from_ticket_ids)=0
           and deleted_at is null and merged_from_id is null and created_at>=q.created_at
         order by created_at,id limit 1) r on true
@@ -133,7 +135,8 @@ export async function revalidateReplyExamples(workspaceId: string, ticket: Reply
   if (!examples.length) return [];
   const sql = getDb();
   const rows = await sql<ReplyRow[]>`select t.display_id,t.subject,c.first_name,c.last_name,c.email,c.mobile,c.username,
-    q.id as question_id,r.id as reply_id,left(q.body,2000) as question,left(r.body,4000) as reply
+    q.id as question_id,r.id as reply_id,left(q.body,2000) as question,left(r.body,4000) as reply,
+    char_length(r.body)>4000 as reply_truncated
     from tickets t join customers c on c.id=t.customer_id and c.workspace_id=t.workspace_id
     join ticket_messages q on q.ticket_id=t.id and q.workspace_id=t.workspace_id
     join ticket_messages r on r.ticket_id=t.id and r.workspace_id=t.workspace_id

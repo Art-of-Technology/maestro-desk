@@ -812,7 +812,7 @@ tickets.get('/:id/previous-replies', async (c) => {
   const found = await meaningfulReplies(workspaceId, ticketId);
   if (!found) return c.json({ error: 'Ticket not found' }, 404);
   c.header('Cache-Control', 'no-store');
-  return c.json({ examples: found.examples.map(({ id, title, question, reply }) => ({ id, title, question, reply })) });
+  return c.json({ examples: found.examples.map(({ id, title, question, reply, truncated }) => ({ id, title, question, reply, truncated })) });
 });
 
 tickets.get('/:id/messages/:noteId/history', async (c) => {

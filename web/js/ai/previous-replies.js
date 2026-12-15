@@ -27,7 +27,10 @@ function listHtml(ticketId, examples) {
       <div style="font-weight:600">${window.escHtml(e.id)} · ${window.escHtml(e.title)}</div>
       <p style="margin:6px 0;overflow-wrap:anywhere"><span style="color:var(--ink3)">Customer asked:</span> ${window.escHtml(e.question)}</p>
       <blockquote style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0">${window.escHtml(e.reply)}</blockquote>
-      <button type="button" class="btn btn-sm btn-solid" data-permission="tickets.reply" data-action="previousReplies.use" data-ticket-id="${window.escAttr(ticketId)}" data-index="${i}">Use this reply</button>
+      ${e.truncated
+        // Only the start of a long reply is held here; inserting it would cut the customer off mid-message.
+        ? `<p style="color:var(--ink3)">This reply is longer than shown here, so it cannot be inserted. Open ${window.escHtml(e.id)} to read and copy the full reply.</p>`
+        : `<button type="button" class="btn btn-sm btn-solid" data-permission="tickets.reply" data-action="previousReplies.use" data-ticket-id="${window.escAttr(ticketId)}" data-index="${i}">Use this reply</button>`}
     </div>`).join('')}${ai}`;
 }
 
@@ -60,7 +63,7 @@ export async function showPreviousReplies(ticketId) {
 async function usePreviousReply(ds) {
   const ticket = TICKETS.find(x => x.id === ds.ticketId);
   const example = shown.ticketId === ds.ticketId ? shown.examples[Number(ds.index)] : null;
-  if (!ticket || !example) return;
+  if (!ticket || !example || example.truncated) return;
   if (COMPOSE_TAB !== 'reply') { closeModal(); return; }
   // The template preview makes the agent fill in {name}-style placeholders.
   await appendTemplate(ticket, { text: example.reply, html: null });

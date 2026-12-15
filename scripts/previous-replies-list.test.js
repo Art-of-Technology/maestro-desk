@@ -82,6 +82,16 @@ test('a second search replaces one that is still running', async () => {
   expect(inserted.at(-1)[1].text).toBe('fast reply');
 });
 
+test('a reply that was cut short is shown but cannot be inserted', async () => {
+  response = { examples: [{ id: 'TK-long', title: 'Long', question: 'q', reply: 'start of a long reply', truncated: true }] };
+  await showPreviousReplies('TK-test');
+  expect(modal.host.innerHTML).toContain('cannot be inserted');
+  expect(modal.host.innerHTML).not.toContain('previousReplies.use');
+  const before = inserted.length;
+  await actions['previousReplies.use']({ ticketId: 'TK-test', index: '0' });
+  expect(inserted.length).toBe(before);
+});
+
 test('a result that arrives after the brand changed is not shown', async () => {
   response = { examples: [{ id: 'TK-9', title: 'Old', question: 'q', reply: 'r' }] };
   const original = modal;
