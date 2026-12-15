@@ -1,24 +1,16 @@
 {
   "version": 1,
   "receipt": {
-    "coverageThrough": "2026-12-14T17:35:53.687Z",
-    "verifiedAt": "2026-12-14T17:35:57.119Z",
+    "coverageThrough": "2026-12-15T17:36:05.819Z",
+    "verifiedAt": "2026-12-15T17:36:14.173Z",
     "channelId": "C0C0W6B9PU6",
     "transport": "slack-webhook",
-    "runId": "49349657356"
+    "runId": "49604383339"
   },
-  "pending": {
-    "cutoff": "2026-12-15T17:36:05.819Z",
-    "date": "2026-12-15",
-    "mode": "send",
-    "runId": "49604383339",
-    "localCoverage": {
-      "orbit": "2026-12-15T16:55:08.578Z"
-    }
-  },
-  "lastDate": "2026-12-14",
+  "pending": null,
+  "lastDate": "2026-12-15",
   "lastTestRun": "36992282000",
   "localCoverage": {
-    "orbit": "2026-12-14T17:34:45.548Z"
+    "orbit": "2026-12-15T16:55:08.578Z"
   }
 }
