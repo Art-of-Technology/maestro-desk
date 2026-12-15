@@ -15,6 +15,20 @@ headers. The browser does not receive the provider key.
 - Text too short to judge (a name, a greeting, a reference) and languages
   outside the supported list return `Unknown`; the agent then chooses the
   language. Malay is reported as Indonesian.
+- **Portal help-article suggestions** (`api/src/lib/kb-suggest.ts`) are a
+  keyword match over published articles that are not market-specific. See
+  "Similar replies" below for the agent-side history search.
+- **Triage rules** (`api/src/lib/triage-rules-engine.ts`, Configuration →
+  Triage Rules) set a category, raise the priority and add tags on new tickets
+  from admin-written keywords. They run before the ticket is saved, on inbound
+  email, the portal form, agent-created tickets (subject only) and inbox
+  messages converted to tickets. Spam and held mail are skipped. Nothing
+  applies until an admin switches a rule on; the starter rules arrive switched
+  off. The automatic AI triage call is separate and unchanged.
+- **Template suggestions**: a response template can carry a language. On a
+  ticket, the picker marks up to three templates that share topic words with
+  the customer's message as Suggested, then lists the customer's language
+  first. This is done in the browser (`web/js/tickets/template-search.js`).
 
 ## Production setup
 
