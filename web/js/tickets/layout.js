@@ -27,6 +27,7 @@ export function setComposerMode(id, mode, focus = false) {
     delete root.dataset.detailsBeforeExpand;
   }
   root.dataset.composeMode = mode;
+  if (mode === 'read') delete root.dataset.focusComposer; // a minimised editor takes no pending focus
   syncTicketLayout(id);
   root.querySelectorAll('[data-compose-launch]').forEach(button => {
     button.setAttribute('aria-expanded', String(mode !== 'read'));

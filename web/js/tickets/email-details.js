@@ -57,6 +57,22 @@ export function renderEmailDetails(message, customer, messageIndex) {
   return `<div class="message-email-details">${e.status === 'received' ? `<div class="email-inbox">Received via <strong>${esc(e.received_via || 'Inbox not recorded')}</strong></div>` : ''}
     ${recipients.length > 3 ? `<details><summary>Email details · ${recipients.length} recipients</summary><dl>${fields}</dl></details>` : `<dl>${fields}</dl>`}</div>`;
 }
+// Nothing has passed between the customer and us yet, so the agent's next
+// message starts the conversation rather than replying to one. List rows carry
+// msgs:[] until the thread loads, so an unloaded API ticket is never "new".
+// A saved-but-unsent message or a forward to a third party never reached the
+// customer, so neither starts the conversation; one in flight or unconfirmed
+// may have. KEEP IN SYNC with the "earlier" rule in api/src/lib/agent-reply.ts.
+export function conversationNotStarted(ticket) {
+  if (ticket._uuid && !ticket._detailLoaded) return false;
+  return !(ticket.msgs || []).some(m => {
+    if (m.r === 'customer') return true;
+    if (!['agent', 'ai'].includes(m.r) || m.forwarded) return false;
+    if (!ticket._uuid) return true; // demo threads carry no delivery record
+    return m.email?.status === 'sent' || ['sending', 'unknown', 'sent'].includes(m.email?.delivery_state);
+  });
+}
+export function replyLabel(ticket) { return conversationNotStarted(ticket) ? 'New message' : 'Reply'; }
 export function replyDraft(ticket) {
   const saved = loadDraftRecipients(ticket.id);
   const inbox = ticket.replyRecipients?.sending_inboxes?.find(inbox => inbox.id === (ticket.channelId || ticket.replyRecipients.default_sending_channel_id));
@@ -79,7 +95,7 @@ export function renderReplyRecipients(ticket) {
       ${unavailable ? `<option value="${window.escAttr(draft.sending_channel_id)}" selected disabled>Previously selected inbox unavailable — choose another</option>` : ''}
       ${inboxes.map(inbox => `<option value="${window.escAttr(inbox.id)}" ${!unavailable && draft.sending_channel_id === inbox.id ? 'selected' : ''}>${window.escHtml(inbox.address)}</option>`).join('')}
     </select>
-    <select id="reply-mode-${id}" aria-label="Reply mode" data-change-action="td.replyMode" data-ticket-id="${id}">
+    <select id="reply-mode-${id}" aria-label="Reply mode" ${conversationNotStarted(ticket) ? 'hidden ' : ''}data-change-action="td.replyMode" data-ticket-id="${id}">
       <option value="reply" ${draft.mode === 'reply' ? 'selected' : ''}>Reply</option><option value="reply_all" ${draft.mode === 'reply_all' ? 'selected' : ''}>Reply all</option></select>
     </div>
     <div class="reply-address-row">
