@@ -60,7 +60,7 @@ import {
   updateMentionDropdown, hideMentionDropdown,
   mentionDropdownKey,
 } from './mentions.js';
-import { messageTime, renderEmailDetails, renderEmailNameMismatch, renderEmailRetry, renderReplyRecipients, replyDraft, changeReplyMode, replyRecipientPayload } from './email-details.js';
+import { messageTime, renderEmailDetails, renderEmailNameMismatch, renderEmailRetry, renderReplyRecipients, replyDraft, replyLabel, conversationNotStarted, changeReplyMode, replyRecipientPayload } from './email-details.js';
 import './email-retry.js';
 import './email-forward.js';
 import { saveDraftRecipients } from './drafts.js';
@@ -174,6 +174,7 @@ export function refreshTicketCustomer(cust) {
   });
 }
 
+let composerAutoOpened = false;
 export function openTicket(id) {
   const entering = CURRENT_TICKET !== id;
   const focusedLanguageAction = document.activeElement?.closest?.('.ticket-language-toggle')
@@ -186,6 +187,22 @@ export function openTicket(id) {
   // pasted from chat, or external modules calling window.openTicket after
   // a delete/merge. Fall back to the list so the page doesn't blank out.
   if (!t) { setCurrentTicket(null); return renderPage('tickets'); }
+  // A ticket with no conversation yet opens with the editor showing, once per
+  // visit (the thread may load after the first render); Minimise then sticks.
+  // Not on phones, where the open editor covers the ticket (pages.css 600px).
+  if (entering) composerAutoOpened = false;
+  // Carry a focus the editor has not taken yet across the re-renders that follow.
+  const previousPage = document.getElementById?.('ticket-page-' + id);
+  let focusComposer = previousPage?.dataset?.focusComposer === 'true' && layout.mode !== 'read';
+  // Never pull the cursor out of a dialog or field elsewhere in the app.
+  const active = document.activeElement;
+  const focusFree = !active || active === document.body || !!previousPage?.contains?.(active);
+  if (!composerAutoOpened && conversationNotStarted(t) && can('tickets.reply')) {
+    composerAutoOpened = true;
+    const phone = !!globalThis.matchMedia?.('(max-width:600px)').matches;
+    if (layout.mode === 'read' && COMPOSE_TAB === 'reply' && !phone) { layout.mode = 'edit'; focusComposer = true; }
+  }
+  if (!focusFree) focusComposer = false;
   void loadCloseReminder(t, { force: entering });
   if (entering) void loadTemplateFavourites();
   initialiseReplyLanguage(t);
@@ -549,7 +566,7 @@ export function openTicket(id) {
   const keepScroll = captureMessageScroll(prevThread);
   const currentTicketUrl = ticketUrl(t.id);
   main.innerHTML = `
-    <div class="page ticket-page" id="ticket-page-${id}" data-ticket-id="${window.escAttr(id)}" data-compose-mode="${layout.mode}" data-details="${layout.details}" data-details-before-expand="${layout.detailsBeforeExpand}" data-reply-size="${layout.replySize}">
+    <div class="page ticket-page" id="ticket-page-${id}" data-ticket-id="${window.escAttr(id)}" data-compose-mode="${layout.mode}" ${focusComposer ? 'data-focus-composer="true" ' : ''}data-details="${layout.details}" data-details-before-expand="${layout.detailsBeforeExpand}" data-reply-size="${layout.replySize}">
       <div class="topbar ticket-topbar">
         <div class="tb-breadcrumb">
           <button class="ticket-back" data-action="td.openTicketsList">Tickets</button>
@@ -613,12 +630,12 @@ export function openTicket(id) {
           <div class="composer" data-compose-tab="${COMPOSE_TAB}">
             <div id="presence-banner"></div>
             <div class="composer-launcher">
-              <button class="btn btn-sm btn-solid" data-action="td.setComposeTab" data-ticket-id="${window.escAttr(id)}" data-tab="reply" data-compose-launch aria-controls="composer-body-${id}" aria-expanded="${layout.mode !== 'read'}">Reply${loadDraft(id, 'reply') ? ' · draft' : ''}</button>
+              <button class="btn btn-sm btn-solid" data-action="td.setComposeTab" data-ticket-id="${window.escAttr(id)}" data-tab="reply" data-compose-launch aria-controls="composer-body-${id}" aria-expanded="${layout.mode !== 'read'}">${replyLabel(t)}${loadDraft(id, 'reply') ? ' · draft' : ''}</button>
               <button class="btn btn-sm" data-action="td.setComposeTab" data-ticket-id="${window.escAttr(id)}" data-tab="note" data-compose-launch aria-controls="composer-body-${id}" aria-expanded="${layout.mode !== 'read'}">Internal note${loadDraft(id, 'note') ? ' · draft' : ''}</button>
               <span class="composer-launch-hint">${pendingAttachmentIds(id).length ? `${pendingAttachmentIds(id).length} ${pendingAttachmentIds(id).length === 1 ? 'attachment' : 'attachments'} ready` : ''}</span>
             </div>
             <div class="composer-tabs">
-              <button class="ctab ${COMPOSE_TAB==='reply'?'active':''}" aria-pressed="${COMPOSE_TAB==='reply'}" data-action="td.setComposeTab" data-ticket-id="${window.escAttr(id)}" data-tab="reply">Reply</button>
+              <button class="ctab ${COMPOSE_TAB==='reply'?'active':''}" aria-pressed="${COMPOSE_TAB==='reply'}" data-action="td.setComposeTab" data-ticket-id="${window.escAttr(id)}" data-tab="reply">${replyLabel(t)}</button>
               <button class="ctab ${COMPOSE_TAB==='note'?'active':''}" aria-pressed="${COMPOSE_TAB==='note'}" data-action="td.setComposeTab" data-ticket-id="${window.escAttr(id)}" data-tab="note">Internal note</button>
               <span class="composer-view-actions">
                 <button class="btn btn-sm" data-action="tl.minimise" data-ticket-id="${window.escAttr(id)}">Minimise</button>
@@ -799,7 +816,7 @@ export function openTicket(id) {
     mountComposer(id, {
       initialHtml: loadDraft(id),
       readOnly: !personalDraftEditable(id),
-      placeholder: 'Write a reply or use AI…',
+      placeholder: conversationNotStarted(t) ? 'Write a message or use AI…' : 'Write a reply or use AI…',
       onChange: () => onComposeInput(id),
     }).then(() => syncTicketLayout(id)).catch((err) => console.warn('[composer] mount failed:'));
     renderPendingAttachments(id);
@@ -1206,7 +1223,7 @@ export function onComposeInput(id) {
   if(COMPOSE_TAB==='reply' && ticket?.replyRecipients) saveDraftRecipients(id, replyDraft(ticket));
   if(COMPOSE_TAB==='reply')queueSharedAiDraftSave(id,ticket?._uuid,text,getHtml(id));
   const launcher = document.querySelector?.(`#ticket-page-${id} [data-compose-launch][data-tab="${COMPOSE_TAB}"]`);
-  if (launcher) launcher.textContent = (COMPOSE_TAB === 'reply' ? 'Reply' : 'Internal note') + (draft ? ' · draft' : '');
+  if (launcher) launcher.textContent = (COMPOSE_TAB === 'reply' ? (ticket ? replyLabel(ticket) : 'Reply') : 'Internal note') + (draft ? ' · draft' : '');
   const cc = document.getElementById('char-count-' + id);
   if (cc) cc.textContent = `${text.length} chars`;
   const ds = document.getElementById('draft-status-' + id);

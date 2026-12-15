@@ -122,7 +122,23 @@ export async function sendAgentReplyEmail(args: {
     // Header/footer + the sending agent's signature (authorUserId).
     const saved = claimed.sent_email;
     const composed = saved ? { text: saved.text, html: saved.html, logoUrl: saved.logo_url } : args.composed ?? await composeEmail({ workspaceId, authorUserId, bodyText: body, bodyHtml: args.bodyHtml ?? null });
-    const subject = saved?.subject || replySubject(ctx.subject);
+    // "Re:" only when this continues a conversation: the customer has written,
+    // or an earlier email already went out. The first message on an
+    // agent-created ticket keeps the plain subject. Retries reuse saved.subject.
+    // An email still in flight or unconfirmed may have arrived, so it counts;
+    // a forward went to a third party, so it does not.
+    // KEEP IN SYNC with conversationNotStarted in web/js/tickets/email-details.js.
+    const [earlier] = saved?.subject ? [] : await sql`
+      select 1 from ticket_messages
+      where ticket_id = ${ticketId} and workspace_id = ${workspaceId} and id <> ${messageId}
+        and deleted_at is null
+        and (role = 'customer' or (role <> 'note' and cardinality(forwarded_from_ticket_ids) = 0
+          and (external_message_id is not null
+            or email_metadata->>'status' = 'sent'
+            or coalesce(email_metadata->>'delivery_state', '') in ('sending', 'unknown', 'sent'))))
+      limit 1
+    `;
+    const subject = saved?.subject || (earlier ? replySubject(ctx.subject) : ctx.subject.trim());
     await sql`update ticket_messages set sent_email=${sql.json(sentEmailContent(composed, subject))}
       where id=${messageId} and workspace_id=${workspaceId} and deleted_at is null`;
     const files = args.attachments ?? await loadOutboundFiles(await listAttachmentsForMessage(workspaceId, messageId));

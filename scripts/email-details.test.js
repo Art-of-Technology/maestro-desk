@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 
 let savedRecipients = null;
 mock.module('../web/js/tickets/drafts.js', () => ({ loadDraftRecipients: () => savedRecipients, saveDraftRecipients: (_id, value) => { savedRecipients = value; } }));
-const { renderEmailNameMismatch, renderEmailDetails, renderEmailRetry, messageTime, renderReplyRecipients, replyDraft, changeReplyMode, replyRecipientPayload } = await import('../web/js/tickets/email-details.js');
+const { renderEmailNameMismatch, renderEmailDetails, renderEmailRetry, messageTime, renderReplyRecipients, replyDraft, changeReplyMode, replyRecipientPayload, conversationNotStarted, replyLabel } = await import('../web/js/tickets/email-details.js');
 
 globalThis.window ||= globalThis;
 window.escHtml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -180,4 +180,30 @@ test('name comparison skips unknown identity, incomplete names, email-only autho
   }
   expect(renderEmailNameMismatch(undefined, customer)).toBe('');
   expect(renderEmailNameMismatch(message, undefined)).toBe('');
+});
+
+test('a ticket with no conversation yet starts with New message and hides the reply mode', () => {
+  savedRecipients = null;
+  const base = { id: 'TK-9', _uuid: 'ticket-9', _detailLoaded: true, replyRecipients: { source_message_id: null, to: ['jane@example.test'], sending_inboxes: [] } };
+  for (const msgs of [undefined, [], [{ r: 'note' }, { r: 'system' }]]) {
+    expect(conversationNotStarted({ ...base, msgs })).toBe(true);
+    expect(replyLabel({ ...base, msgs })).toBe('New message');
+    expect(renderReplyRecipients({ ...base, msgs })).toContain('aria-label="Reply mode" hidden data-change-action');
+  }
+  const sent = { status: 'sent', delivery_state: 'sent' };
+  for (const message of [{ r: 'customer' }, { r: 'agent', email: sent }, { r: 'ai', email: { status: 'sent' } },
+    { r: 'agent', email: { status: 'saved', delivery_state: 'unknown' } }, { r: 'agent', email: { status: 'saved', delivery_state: 'sending' } }]) {
+    expect(replyLabel({ ...base, msgs: [{ r: 'note' }, message] })).toBe('Reply');
+    expect(renderReplyRecipients({ ...base, msgs: [message] })).not.toContain('aria-label="Reply mode" hidden data-change-action');
+  }
+  // Nothing reached the customer: a refused or unsent message, or a forward to someone else.
+  for (const message of [{ r: 'agent', email: { status: 'saved', delivery_state: 'failed' } }, { r: 'agent', email: null },
+    { r: 'agent', forwarded: true, email: sent }]) {
+    expect(replyLabel({ ...base, msgs: [message] })).toBe('New message');
+  }
+  expect(replyLabel({ id: 'TK-11', msgs: [{ r: 'agent' }] })).toBe('Reply');
+  // The thread is not loaded yet, so an empty list says nothing.
+  expect(replyLabel({ ...base, _detailLoaded: false, msgs: [] })).toBe('Reply');
+  // Demo tickets have no thread to load.
+  expect(replyLabel({ id: 'TK-10', msgs: [] })).toBe('New message');
 });

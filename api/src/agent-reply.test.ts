@@ -102,12 +102,45 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
     expect(delivery.emailed).toBe(true);
     expect(postmarkCalls).toBe(1);
     expect(lastBody.To).toBe(email);
-    expect(String(lastBody.Subject)).toMatch(/^Re:/);
+    // First message on an agent-created ticket: nothing to reply to, so no "Re:".
+    expect(lastBody.Subject).toBe('Need help');
     // The reply row carries the RFC Message-Id so a customer reply threads back.
     const [row] = await sql<{ external_message_id: string | null }[]>`
       select external_message_id from ticket_messages where id = ${message.id}
     `;
     expect(row.external_message_id).toMatch(/^<.+@.+>$/);
+    // A follow-up continues the conversation the first email started.
+    const next = await as(`/api/v1/tickets/${tid}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'One more thing.' }) });
+    expect(next.status).toBe(201);
+    expect(lastBody.Subject).toBe('Re: Need help');
+  });
+
+  it('keeps the plain subject until an email is sent, and replies to a customer with Re:', async () => {
+    const noted = await seedTicket(`AR-${RUN}-note-first`, { email: `note-first-${RUN}@acme.test` });
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body) values (${ctx.wsId},${noted},'note','Agent','Internal only')`;
+    // Neither a forward to a third party nor a refused send reached the customer.
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body,external_message_id,forwarded_from_ticket_ids,email_metadata)
+      values (${ctx.wsId},${noted},'agent','Agent','Forwarded',${`<fwd-${RUN}@acme.test>`},${[noted]},${sql.json({ status: 'sent', delivery_state: 'sent' })})`;
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body,email_metadata)
+      values (${ctx.wsId},${noted},'agent','Agent','Refused',${sql.json({ status: 'saved', delivery_state: 'failed' })})`;
+    expect((await as(`/api/v1/tickets/${noted}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Hello' }) })).status).toBe(201);
+    expect(lastBody.Subject).toBe('Need help');
+    // An unconfirmed send may have arrived, so the next message is a follow-up.
+    const unsure = await seedTicket(`AR-${RUN}-unsure-first`, { email: `unsure-first-${RUN}@acme.test` });
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body,email_metadata)
+      values (${ctx.wsId},${unsure},'agent','Agent','Timed out',${sql.json({ status: 'saved', delivery_state: 'unknown' })})`;
+    expect((await as(`/api/v1/tickets/${unsure}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Hello again' }) })).status).toBe(201);
+    expect(lastBody.Subject).toBe('Re: Need help');
+    // Older rows may record only the sent status; the editor shows Reply for them too.
+    const statusOnly = await seedTicket(`AR-${RUN}-status-only`, { email: `status-only-${RUN}@acme.test` });
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body,email_metadata)
+      values (${ctx.wsId},${statusOnly},'agent','Agent','Earlier message',${sql.json({ status: 'sent' })})`;
+    expect((await as(`/api/v1/tickets/${statusOnly}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Follow-up' }) })).status).toBe(201);
+    expect(lastBody.Subject).toBe('Re: Need help');
+    const inbound = await seedTicket(`AR-${RUN}-cust-first`, { email: `cust-first-${RUN}@acme.test` });
+    await sql`insert into ticket_messages(workspace_id,ticket_id,role,author_label,body) values (${ctx.wsId},${inbound},'customer','Customer','Help me')`;
+    expect((await as(`/api/v1/tickets/${inbound}/messages`, { method: 'POST', body: JSON.stringify({ role: 'agent', body: 'Hello' }) })).status).toBe(201);
+    expect(lastBody.Subject).toBe('Re: Need help');
   });
 
   async function failedReply(suffix: string) {
@@ -343,7 +376,7 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
       const res=await as(`/api/v1/tickets/${tid}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Su cuenta está lista.',reply_language:'Spanish'})});
       expect(res.status).toBe(201);
       expect((await res.json() as any).subject).toBe('Necesito ayuda');
-      expect(lastBody.Subject).toBe('Re: Necesito ayuda');
+      expect(lastBody.Subject).toBe('Necesito ayuda');
       for (const text of ['Bienvenido','Su cuenta está lista.','Saludos, Jodi','Contáctenos']) {
         expect(lastBody.TextBody).toContain(text); expect(lastBody.HtmlBody).toContain(text);
       }
@@ -386,7 +419,7 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
         expect(saved.sent_email.text).toBe(lastBody.TextBody);
         expect(saved.sent_email.html).toBe(lastBody.HtmlBody);
         expect(saved.sent_email.subject).toBe(lastBody.Subject);
-        expect(lastBody.Subject).toBe('Re: Need help');
+        expect(lastBody.Subject).toBe(body === 'First reply' ? 'Need help' : 'Re: Need help');
         expect(lastBody.HtmlBody).toContain(`<strong>${body}</strong>`);
         for (const text of ['Welcome', 'Contact us', 'Regards, Agent']) expect(lastBody.TextBody).toContain(text);
       }

@@ -932,7 +932,7 @@ button.settings-tab:not(.active):not(:hover) { background: transparent; }
 .reply-recipients select, .reply-recipients input { min-width: 0; width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--off); color: var(--ink); font: inherit; }
 .reply-recipients .reply-cc-toggle { min-width: 44px; min-height: 32px; padding: 4px 8px; }
 .reply-cc-field { display: grid; grid-template-columns: 36px minmax(0,1fr); gap: 8px; align-items: center; }
-.reply-cc-field[hidden] { display: none; }
+.reply-cc-field[hidden], .reply-sender-row select[hidden] { display: none; }
 .reply-to { overflow-wrap: anywhere; }
 .reply-recipient-warning { color: var(--ink3); }
 @media(pointer:coarse) { .reply-recipients select,.reply-recipients input,.reply-recipients .reply-cc-toggle { min-height: 44px; } }
