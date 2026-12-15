@@ -98,3 +98,18 @@ The browser's content security policy no longer permits direct Anthropic calls.
 - Production key validity, provider billing and per-brand balances have **not**
   been verified. Production access is not configured in this session. No
   production deployment or credit change has been made.
+
+## Similar replies (built-in search)
+
+- The **Similar replies** button lists past replies to similar questions from
+  resolved and closed tickets of the same brand and market
+  (`GET /api/v1/tickets/:id/previous-replies`). It is a keyword search in
+  Postgres: no provider call and no workspace credit, so it works with zero
+  credit. It needs the `tickets.view_all` permission, not `tools.ai`.
+- **Use this reply** inserts the text through the template preview, so
+  placeholders such as `{name}` must be filled in first.
+- **Write with AI** (`similar_reply`) still drafts a new reply from those
+  matches and still costs credit. The two paid search steps
+  (`reply_search_expand`, `reply_search_rank`) were removed.
+- Keyword search only finds history that shares words with the question. It
+  does not match across languages or very different wording.

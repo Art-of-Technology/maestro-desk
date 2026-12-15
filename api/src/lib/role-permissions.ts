@@ -108,6 +108,8 @@ export async function authorizeRoleRequest(c: Context) {
     if (!write) {
       if (action === 'emails' && (child === 'download' || last === 'download') || action === 'download') need('data.export_emails');
       if (last === 'history' || child === 'history') need('data.edit_history');
+      // Shows wording from other customers' tickets, like the AI similar-reply action.
+      if (action === 'previous-replies') need('tickets.view_all');
       return;
     }
     if (!id) {
