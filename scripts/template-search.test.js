@@ -49,7 +49,7 @@ test('orders templates for a ticket: suggested, then the customer language, then
   const ids = rows => rows.map(row => row.template.id);
   // No ticket context: source order within language groups, nothing suggested.
   const plain = arrangeTemplatesForTicket(library);
-  expect(ids(plain)).toEqual(['any', 'any-w', 'en', 'es-w', 'es-b', 'en-w']);
+  expect(ids(plain)).toEqual(library.map(t => t.id));
   expect(plain.some(row => row.suggested)).toBe(false);
   // Language only: the customer's language first, then any-language, then the rest.
   expect(ids(arrangeTemplatesForTicket(library, { language: 'Spanish' }))).toEqual(['es-w', 'es-b', 'any', 'any-w', 'en', 'en-w']);
@@ -60,6 +60,10 @@ test('orders templates for a ticket: suggested, then the customer language, then
   expect(english.find(row => row.template.id === 'es-w').suggested).toBe(false);
   expect(english.find(row => row.template.id === 'en-w').languageMatch).toBe(true);
   expect(ids(english)).toHaveLength(library.length);
+  // Customer language unknown: tagged templates can still be suggested and are not pushed down.
+  const unknown = arrangeTemplatesForTicket(library, { language: null, text: 'withdrawal pending payments' });
+  expect(unknown.filter(row => row.suggested).map(row => row.template.id)).toEqual(['en-w', 'any-w']);
+  expect(ids(unknown).slice(2)).toEqual(['en', 'any', 'es-w', 'es-b']);
   // One shared body word, or only filler words, is not enough.
   expect(arrangeTemplatesForTicket(library, { text: 'please upload' }).some(row => row.suggested)).toBe(false);
   expect(arrangeTemplatesForTicket(library, { text: 'hello thanks please help with this' }).some(row => row.suggested)).toBe(false);

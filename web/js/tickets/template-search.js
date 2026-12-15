@@ -35,13 +35,16 @@ export function topicWords(text) {
  * Order templates for one ticket. `language` is the customer's language (or
  * null when unknown) and `text` the ticket subject plus the customer's latest
  * message. Returns [{ template, suggested, languageMatch }], suggested first,
- * then the customer's language, then any-language, then other languages.
+ * then the customer's language, then any-language, then other languages
+ * (when the customer's language is unknown, language is ignored).
  * The input order is kept within each group. Nothing is hidden.
  */
 export function arrangeTemplatesForTicket(templates, { language = null, text = '' } = {}) {
   const wanted = topicWords(text);
   const rows = templates.map((template, index) => {
-    const group = !template.language ? 1 : language && template.language === language ? 0 : 2;
+    // With no known customer language, a template's language tells us nothing:
+    // keep the library's order and let any template be suggested.
+    const group = !language || !template.language ? 1 : template.language === language ? 0 : 2;
     let score = 0;
     if (wanted.size && group !== 2) {
       const title = topicWords(`${template.name || ''} ${template.category || ''}`);
