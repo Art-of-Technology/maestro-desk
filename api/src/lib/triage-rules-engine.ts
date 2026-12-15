@@ -26,12 +26,18 @@ export interface TriageOutcome {
   ruleIds: string[];
 }
 export const MAX_TRIAGE_TAGS = 3;
-const MAX_TEXT = 12000;
+// How much of each field is read. The settings screen's test box accepts the
+// same amount, so what an admin tests is what a ticket gets.
+export const MAX_TRIAGE_TEXT = 20000;
 
 // Lower case, no Latin accents ("depósito" matches "deposito"), one kind of
 // apostrophe and single spaces, so a keyword matches however it was typed.
 export function normaliseTriageText(text: string) {
-  return String(text || '').slice(0, MAX_TEXT).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC')
+  let value = String(text || '');
+  // Cut a long message at the last space, never mid-word: half of "better"
+  // must not be read as "bet".
+  if (value.length > MAX_TRIAGE_TEXT) value = value.slice(0, MAX_TRIAGE_TEXT).replace(/\S*$/u, '');
+  return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC')
     .toLowerCase().replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/\s+/g, ' ').trim();
 }
 
@@ -61,11 +67,13 @@ export function keywordMatches(normalisedText: string, keyword: string) {
 export function evaluateTriageRules(rules: TriageRule[], text: { subject: string; body: string },
   current: { categoryKey: string | null; priorityKey: string },
   priorityRank: Map<string, number>, knownTags: Set<string>): TriageOutcome {
-  const haystack = normaliseTriageText(`${text.subject}\n${text.body}`);
+  // Checked separately, so a phrase cannot match across the end of the subject
+  // and the start of the message.
+  const subject = normaliseTriageText(text.subject), body = normaliseTriageText(text.body);
   const outcome: TriageOutcome = { categoryKey: current.categoryKey, priorityKey: current.priorityKey, tags: [], ruleIds: [] };
-  if (!haystack) return outcome;
+  if (!subject && !body) return outcome;
   for (const rule of rules) {
-    if (!rule.keywords.some(keyword => keywordMatches(haystack, keyword))) continue;
+    if (!rule.keywords.some(keyword => keywordMatches(subject, keyword) || keywordMatches(body, keyword))) continue;
     outcome.ruleIds.push(rule.id);
     if (!outcome.categoryKey && rule.set_category_key) outcome.categoryKey = rule.set_category_key;
     const wanted = rule.set_priority_key ? priorityRank.get(rule.set_priority_key) : undefined;

@@ -107,10 +107,13 @@ tags.delete('/:tag', async (c) => {
   const workspaceId = c.get('workspaceId');
   const tag = c.req.param('tag');
 
-  await sql`delete from ticket_tags    where workspace_id = ${workspaceId} and tag = ${tag}`;
-  await sql`delete from ticket_ai_tags where workspace_id = ${workspaceId} and tag = ${tag}`;
-  await sql`delete from tag_library    where workspace_id = ${workspaceId} and tag = ${tag}`;
-  await retagTriageRules(sql, workspaceId, tag, null);
+  // All or nothing: a rule must not keep a tag name that no longer exists.
+  await sql.begin(async tx => {
+    await tx`delete from ticket_tags    where workspace_id = ${workspaceId} and tag = ${tag}`;
+    await tx`delete from ticket_ai_tags where workspace_id = ${workspaceId} and tag = ${tag}`;
+    await tx`delete from tag_library    where workspace_id = ${workspaceId} and tag = ${tag}`;
+    await retagTriageRules(tx, workspaceId, tag, null);
+  });
   return new Response(null, { status: 204 });
 });
 

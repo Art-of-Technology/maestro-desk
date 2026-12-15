@@ -51,7 +51,9 @@ function testResultHtml(result) {
     result.tags.length && `tags ${result.tags.map(window.escHtml).join(', ')}`].filter(Boolean);
   return `<div class="report-note" role="status">Matches: ${result.matched.map(m =>
     `${window.escHtml(m.name)}${m.status === 'inactive' ? ' (switched off, would not apply)' : ''}`).join('; ')}.<br>
-    ${applied.length ? `A new ticket with this text would get: ${applied.join('; ')}.` : 'Nothing would change on a new ticket: the matching rules are switched off.'}</div>`;
+    ${applied.length ? `A new ticket with this text would get: ${applied.join('; ')}.`
+      : result.matched.some(m => m.status === 'active') ? 'Nothing would change on a new ticket: the rules that are switched on would not raise its priority, set a category or add a tag.'
+      : 'Nothing would change on a new ticket: the matching rules are switched off.'}</div>`;
 }
 
 export function renderTriageRules() {

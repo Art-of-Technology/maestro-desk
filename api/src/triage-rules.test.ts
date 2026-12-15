@@ -26,6 +26,12 @@ describe('keyword matching', () => {
     expect(keywordMatches(text('Где мой вывод средств?'), 'вывод')).toBe(true);
     expect(keywordMatches(text('выводить'), 'вывод')).toBe(false);
   });
+  it('never reads half a word where a very long message is cut', () => {
+    const cut = 'x '.repeat(9998) + ' better';
+    expect(cut.length).toBeGreaterThan(20000);
+    expect(keywordMatches(text(cut), 'bet')).toBe(false);
+    expect(keywordMatches(text('withdrawal ' + 'x '.repeat(9000)), 'withdrawal')).toBe(true);
+  });
   it('an empty keyword never matches', () => {
     expect(keywordMatches(text('anything'), '   ')).toBe(false);
   });
@@ -57,6 +63,13 @@ describe('rule evaluation', () => {
   it('adds at most three tags, only ones the brand has', () => {
     const rules = [rule('a', ['one'], { add_tags: ['vip', 'unknown', 'payments'] }), rule('b', ['one'], { add_tags: ['payments', 'rg', 'legal'] })];
     expect(run(rules, 'one').tags).toEqual(['vip', 'payments', 'rg']);
+  });
+  it('a phrase does not match across the subject and the message', () => {
+    const rules = [rule('a', ['cash out'], { set_category_key: 'Payments' })];
+    const at = (subject: string, body: string) => evaluateTriageRules(rules, { subject, body }, { categoryKey: null, priorityKey: 'normal' }, rank, tags).categoryKey;
+    expect(at('Cash', 'Out of curiosity, when will support reply?')).toBeNull();
+    expect(at('How do I cash out', '')).toBe('Payments');
+    expect(at('', 'I want to cash\nout')).toBe('Payments');
   });
   it('uses the subject as well as the message', () => {
     expect(evaluateTriageRules([rule('a', ['bonus'], { set_category_key: 'Promotions' })], { subject: 'Bonus missing', body: 'hello' },
@@ -210,6 +223,11 @@ describe('rule evaluation', () => {
     expect(first.every((r: any) => r.status === 'inactive')).toBe(true);
     expect(first.map((r: any) => r.name)).not.toContain('Bonuses and promotions');
     expect(first.find((r: any) => r.name === 'Complaints')).toMatchObject({ set_category_key: 'Complaints', set_priority_key: 'high' });
+    // Switched on together, a deposit-limit request is responsible gambling, not payments.
+    await sql`update triage_rules set status = 'active' where workspace_id = ${ws}`;
+    const limit: any = await (await api('POST', '/triage-rules/test', { subject: 'Please set a deposit limit', body: '' })).json();
+    expect(limit).toMatchObject({ category_key: 'RG', priority_key: 'high' });
+    await sql`update triage_rules set status = 'inactive' where workspace_id = ${ws}`;
     expect(((await (await api('POST', '/triage-rules/starter', {})).json()) as any).triage_rules).toEqual([]);
     // Switched off: a new ticket is not touched.
     const created = await inbound({ workspaceId: ws, payload: email('Formal complaint', 'I want to make a complaint') });

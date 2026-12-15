@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../lib/role-permissions.js';
 import { getDb } from '../lib/db.js';
-import { evaluateTriageRules, loadTriageContext, normaliseTriageText, MAX_TRIAGE_TAGS } from '../lib/triage-rules-engine.js';
+import { evaluateTriageRules, loadTriageContext, normaliseTriageText, MAX_TRIAGE_TAGS, MAX_TRIAGE_TEXT } from '../lib/triage-rules-engine.js';
 
 // Keyword triage rules: brand configuration, like assignment rules. Everything
 // here needs admin.inboxes, and every query is scoped to the caller's brand.
@@ -101,14 +101,17 @@ triageRules.post('/', async (c) => {
 // A starting point for an iGaming brand. Created switched off, so nothing
 // changes until an admin has read a rule and turned it on. A category or
 // priority the brand does not have is left out rather than invented.
+// Order matters: the first matching rule sets the category, so the sensitive,
+// specific rules come before the broad payment ones ("deposit limit" is a
+// responsible-gambling request, not a deposit problem).
 const STARTER_RULES: { name: string; keywords: string[]; category?: string; priority?: string }[] = [
+  { name: 'Responsible gambling', category: 'RG', priority: 'high', keywords: ['self-exclusion', 'self exclude', 'gambling problem', 'gambling addiction', 'deposit limit', 'cool off', 'time out', 'close my account'] },
+  { name: 'Complaints', category: 'Complaints', priority: 'high', keywords: ['complaint', 'formal complaint', 'unacceptable', 'ombudsman', 'regulator', 'chargeback', 'legal action', 'lawyer'] },
   { name: 'Withdrawals', category: 'Payments', keywords: ['withdrawal', 'withdraw', 'cashout', 'cash out', 'payout', 'retiro', 'retirar'] },
   { name: 'Deposits and payments', category: 'Payments', keywords: ['deposit', 'payment failed', 'card declined', 'charged twice', 'transaction', 'depósito', 'pago'] },
   { name: 'Bonuses and promotions', category: 'Promotions', keywords: ['bonus', 'free spins', 'promo code', 'promotion', 'wagering', 'cashback', 'bono'] },
   { name: 'Verification (KYC)', category: 'DueDiligence', keywords: ['verification', 'verify my account', 'kyc', 'proof of address', 'proof of identity', 'source of funds', 'documents'] },
   { name: 'Account access', category: 'Account', keywords: ['login', 'log in', 'password', 'locked out', "can't access", 'reset password', 'two-factor'] },
-  { name: 'Responsible gambling', category: 'RG', priority: 'high', keywords: ['self-exclusion', 'self exclude', 'gambling problem', 'gambling addiction', 'deposit limit', 'cool off', 'time out', 'close my account'] },
-  { name: 'Complaints', category: 'Complaints', priority: 'high', keywords: ['complaint', 'formal complaint', 'unacceptable', 'ombudsman', 'regulator', 'chargeback', 'legal action', 'lawyer'] },
 ];
 
 triageRules.post('/starter', async (c) => {
@@ -136,7 +139,7 @@ const Uuid = z.string().uuid();
 // Test some text against the rules without creating a ticket. Inactive rules
 // are included (and marked) so an admin can try a rule before switching it on.
 triageRules.post('/test', async (c) => {
-  const parsed = z.object({ subject: z.string().max(1000).default(''), body: z.string().max(20000).default('') }).strict()
+  const parsed = z.object({ subject: z.string().max(1000).default(''), body: z.string().max(MAX_TRIAGE_TEXT).default('') }).strict()
     .safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400);
   const sql = getDb(), workspaceId = c.get('workspaceId');
