@@ -15,13 +15,19 @@ class FakeEngine(server.Engine):
     def __init__(self, model, pairs=(("es", "en"), ("en", "fi"))):
         self.pairs = {pair: None for pair in pairs}
         self.terms = server.load_terms(os.path.join(os.path.dirname(os.path.abspath(__file__)), "terms.json"))
-        self.model = model
+        self.model_function = model
         self.seen = []
+        self.held = []
 
-    def raw(self, pair, sentences):
+    def model(self, pair):
+        from contextlib import nullcontext
+        self.held.append(pair)
+        return nullcontext()
+
+    def raw(self, pair, sentences, model=None):
         prepared = [server.apply_terms(self.terms.get(pair, []), s) for s in sentences]
         self.seen.append((pair, prepared))
-        return [self.model(s) for s in prepared]
+        return [self.model_function(s) for s in prepared]
 
 
 class Pool(unittest.TestCase):
@@ -73,6 +79,44 @@ class Pool(unittest.TestCase):
         with never.use("a"):
             pass
         self.assertEqual(never.drop_idle(), 0)
+
+    def test_a_load_does_not_hold_up_models_already_in_memory(self):
+        import threading
+        started, release = threading.Event(), threading.Event()
+        def load(key):
+            if key == "slow":
+                started.set(); release.wait(5)
+            return key
+        pool = server.ModelPool(load, limit=2)
+        with pool.use("fast"):
+            pass
+        loading = threading.Thread(target=lambda: pool.use("slow").__enter__())
+        loading.start(); started.wait(5)
+        done = []
+        other = threading.Thread(target=lambda: [done.append(m) for m in [pool.use("fast").__enter__()]])
+        other.start(); other.join(2)
+        self.assertEqual(done, ["fast"])                      # not blocked by the load in progress
+        # A second request for the model being loaded waits for that one load.
+        same = threading.Thread(target=lambda: done.append(pool.use("slow").__enter__()))
+        same.start(); same.join(0.2)
+        self.assertTrue(same.is_alive())
+        release.set(); loading.join(5); same.join(5)
+        self.assertEqual(done, ["fast", "slow"])
+
+    def test_no_slot_in_time_is_busy_not_an_endless_wait(self):
+        pool = server.ModelPool(lambda key: key, limit=1, wait=0.2)
+        with pool.use("a"):
+            with self.assertRaises(server.Busy):
+                with pool.use("b"):
+                    pass
+        with pool.use("b") as model:                           # free again afterwards
+            self.assertEqual(model, "b")
+
+    def test_a_step_holds_its_model_once_for_both_attempts(self):
+        engine = FakeEngine(lambda s: "numero puuttuu")
+        engine.translate(["Pay 50 now."], "en", "fi")
+        self.assertEqual(engine.held, [("en", "fi")])          # first attempt and retry under one hold
+        self.assertEqual(len(engine.seen), 2)
 
     def test_a_failed_load_leaves_room_for_the_next(self):
         def load(key):

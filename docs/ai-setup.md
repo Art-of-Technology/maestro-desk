@@ -71,8 +71,10 @@ Translation is tried on our own service first and only then on the AI provider.
 - **Memory:** a model is about 250 MB. The service loads a model when a
   request needs it, keeps the two most recently used (`TRANSLATE_MAX_MODELS`)
   and lets go of any not used for 15 minutes (`TRANSLATE_IDLE_SECONDS`, 0 =
-  never). Measured: about 45 MB idle, 530 MB with two models, under 800 MB
-  with all four language directions arriving at once. A 1 GB limit is enough.
+  never). Measured: about 25 MB idle and about 520 MB in use, including with
+  all four language directions arriving at once. A 1 GB limit is enough. At
+  start-up every model is loaded once as a self-check before the service
+  reports healthy, so a broken image fails its deploy.
   The first translation after a change of language waits about a second for
   the load; the translations themselves are identical.
 - **Adding a language:** add its two models (to and from English) to

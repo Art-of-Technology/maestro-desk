@@ -39,7 +39,8 @@ MAX_OUTPUT_TOKENS = 512
 MAX_KEEP = 20
 # Translation is CPU work. A few requests run at once, a few more wait, and
 # the rest are refused at once so the caller can fall back instead of queueing.
-RUNNING = threading.BoundedSemaphore(int(os.environ.get("TRANSLATE_CONCURRENCY", "2")))
+CONCURRENCY = max(1, int(os.environ.get("TRANSLATE_CONCURRENCY", "2")))
+RUNNING = threading.BoundedSemaphore(CONCURRENCY)
 WAITING = threading.BoundedSemaphore(int(os.environ.get("TRANSLATE_QUEUE", "8")))
 WAIT_SECONDS = 10
 PIVOT = "en"
@@ -186,43 +187,75 @@ def trim_memory():
         pass
 
 
+class Busy(Exception):
+    """No model slot came free in time: the caller answers "busy"."""
+
+
+LOADING = object()
+
+
 class ModelPool:
     """Keeps at most `limit` models in memory, the most recently used ones,
     and lets go of any that has not been used for `idle` seconds. A model
     is about 250 MB; the translations are the same whether it was already
     loaded or not, the first request after a change just waits for the load.
 
-    A model in use is never unloaded. A request holds one model at a time
-    (a pivot through English uses its two models one after the other)."""
+    A model in use is never unloaded. A model is loaded outside the lock, so
+    requests for the models already in memory carry on meanwhile. A request
+    that cannot get a slot within `wait` seconds gets Busy."""
 
-    def __init__(self, load, limit=2, idle=900, clock=time.monotonic, freed=lambda: None):
-        self.load, self.limit, self.idle, self.clock, self.freed = load, max(1, limit), idle, clock, freed
-        self.models = OrderedDict()  # key -> [model, users, last used]
+    def __init__(self, load, limit=2, idle=900, wait=10, clock=time.monotonic, freed=lambda: None):
+        self.load, self.limit, self.idle, self.wait, self.clock, self.freed = load, max(1, limit), idle, wait, clock, freed
+        self.models = OrderedDict()  # key -> [model or LOADING, users, last used]
         self.changed = threading.Condition()
 
     @contextmanager
     def use(self, key):
+        mine = False
         with self.changed:
-            while key not in self.models and len(self.models) >= self.limit and not self._drop_one():
-                self.changed.wait()
-            if key not in self.models:
-                self.models[key] = [self.load(key), 0, self.clock()]
-            entry = self.models[key]
+            deadline = time.monotonic() + self.wait
+            while True:
+                entry = self.models.get(key)
+                if entry is not None and entry[0] is not LOADING:
+                    break
+                if entry is None and (len(self.models) < self.limit or self._drop_one()):
+                    entry = self.models[key] = [LOADING, 0, self.clock()]
+                    mine = True
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Busy()
+                self.changed.wait(remaining)
             entry[1] += 1
             self.models.move_to_end(key)
         try:
+            if mine:
+                try:
+                    model = self.load(key)
+                except BaseException:
+                    with self.changed:
+                        if self.models.get(key) is entry:
+                            del self.models[key]
+                        entry[1] -= 1
+                        self.changed.notify_all()
+                    mine = None
+                    raise
+                with self.changed:
+                    entry[0] = model
+                    self.changed.notify_all()
             yield entry[0]
         finally:
-            with self.changed:
-                entry[1] -= 1
-                entry[2] = self.clock()
-                self.changed.notify_all()
+            if mine is not None:
+                with self.changed:
+                    entry[1] -= 1
+                    entry[2] = self.clock()
+                    self.changed.notify_all()
 
     def _drop_one(self):
         for key, entry in self.models.items():  # least recently used first
-            if entry[1] == 0:
+            if entry[1] == 0 and entry[0] is not LOADING:
                 del self.models[key]
-                del entry[0]   # the model itself, before the next one is loaded
+                entry[0] = None  # the model itself, before the next one is loaded
                 self.freed()
                 return True
         return False
@@ -232,9 +265,10 @@ class ModelPool:
         if not self.idle:
             return 0
         with self.changed:
-            old = [key for key, entry in self.models.items() if entry[1] == 0 and self.clock() - entry[2] >= self.idle]
+            old = [key for key, entry in self.models.items()
+                   if entry[1] == 0 and entry[0] is not LOADING and self.clock() - entry[2] >= self.idle]
             for key in old:
-                del self.models[key]
+                self.models.pop(key)[0] = None
             if old:
                 self.freed()
                 self.changed.notify_all()
@@ -262,13 +296,27 @@ class Engine:
             import sentencepiece
             folder = self.pairs[pair]
             return (
+                # One worker per model. A second worker was measured to add
+                # about 100 MB per loaded model, and it buys little: a batch
+                # already uses every core, so two requests for the same
+                # direction finish in about the same total time one after
+                # the other.
                 ctranslate2.Translator(folder, device="cpu", compute_type="int8", inter_threads=1, intra_threads=threads),
                 sentencepiece.SentencePieceProcessor(model_file=os.path.join(folder, "source.spm")),
                 sentencepiece.SentencePieceProcessor(model_file=os.path.join(folder, "target.spm")),
             )
 
         self.pool = ModelPool(load, limit=int(os.environ.get("TRANSLATE_MAX_MODELS", "2")),
-                              idle=int(os.environ.get("TRANSLATE_IDLE_SECONDS", "900")), freed=trim_memory)
+                              idle=int(os.environ.get("TRANSLATE_IDLE_SECONDS", "900")), wait=WAIT_SECONDS, freed=trim_memory)
+
+    def check_models(self):
+        """Load every model once, one at a time, before the service reports
+        healthy: a broken image must fail its deploy, not answer errors later."""
+        for pair in self.pairs:
+            with self.pool.use(pair) as (translator, encode, decode):
+                tokens = encode.encode("OK", out_type=str) + ["</s>"]
+                if not decode.decode(translator.translate_batch([tokens], max_decoding_length=16)[0].hypotheses[0]).strip():
+                    raise RuntimeError("model %s-%s gave no output" % pair)
 
     def languages(self):
         codes = sorted({code for pair in self.pairs for code in pair})
@@ -281,21 +329,32 @@ class Engine:
             return [(source, PIVOT), (PIVOT, target)]
         return None
 
-    def raw(self, pair, sentences):
+    @contextmanager
+    def model(self, pair):
+        with self.pool.use(pair) as loaded:
+            yield loaded
+
+    def raw(self, pair, sentences, model):
         rules = self.terms.get(pair, [])
-        with self.pool.use(pair) as (translator, encode, decode):
-            tokens = [encode.encode(apply_terms(rules, s), out_type=str) + ["</s>"] for s in sentences]
-            if any(len(sentence) > MAX_INPUT_TOKENS for sentence in tokens):
-                raise ValueError("input exceeds the model's token limit")
-            results = translator.translate_batch(tokens, beam_size=4, max_input_length=MAX_INPUT_TOKENS,
-                                                 max_decoding_length=MAX_OUTPUT_TOKENS, repetition_penalty=1.1, max_batch_size=32)
-            if any(len(r.hypotheses[0]) >= MAX_OUTPUT_TOKENS for r in results):
-                raise ValueError("output reached the model's token limit")
-            return [decode.decode(r.hypotheses[0]) for r in results]
+        translator, encode, decode = model
+        tokens = [encode.encode(apply_terms(rules, s), out_type=str) + ["</s>"] for s in sentences]
+        if any(len(sentence) > MAX_INPUT_TOKENS for sentence in tokens):
+            raise ValueError("input exceeds the model's token limit")
+        results = translator.translate_batch(tokens, beam_size=4, max_input_length=MAX_INPUT_TOKENS,
+                                             max_decoding_length=MAX_OUTPUT_TOKENS, repetition_penalty=1.1, max_batch_size=32)
+        if any(len(r.hypotheses[0]) >= MAX_OUTPUT_TOKENS for r in results):
+            raise ValueError("output reached the model's token limit")
+        return [decode.decode(r.hypotheses[0]) for r in results]
 
     def step(self, pair, texts, keep=()):
         """Translate texts one direction. Every sentence of every text goes to
-        the model in one batch; lines and blank lines are put back as they were."""
+        the model in one batch; lines and blank lines are put back as they were.
+        The model is held for the whole step, so it cannot be unloaded between
+        the first attempt and the retry."""
+        with self.model(pair) as model:
+            return self._step(pair, texts, keep, model)
+
+    def _step(self, pair, texts, keep, model):
         plan, flat = [], []
         for text in texts:
             lines = []
@@ -305,7 +364,7 @@ class Engine:
                 lines.append((line, core, len(flat), len(sentences)))
                 flat.extend(sentences)
             plan.append(lines)
-        done = [repair(s, r) for s, r in zip(flat, self.raw(pair, flat))] if flat else []
+        done = [repair(s, r) for s, r in zip(flat, self.raw(pair, flat, model))] if flat else []
         # Second attempt for a line that failed a check: the whole line at once,
         # where the model has more context.
         retry = []
@@ -314,7 +373,7 @@ class Engine:
                 pairs = list(zip(flat[start:start + count], done[start:start + count]))
                 if count and len(core) <= MAX_SENTENCE_CHARS and not all(safe(s, r, keep) and names_kept(s, r) for s, r in pairs):
                     retry.append(core)
-        whole = {s: repair(s, r) for s, r in zip(retry, self.raw(pair, retry))} if retry else {}
+        whole = {s: repair(s, r) for s, r in zip(retry, self.raw(pair, retry, model))} if retry else {}
         out, flags = [], []
         for lines in plan:
             result, flagged = [], False
@@ -357,6 +416,11 @@ READY = threading.Event()
 def load():
     global ENGINE
     ENGINE = Engine()
+    try:
+        ENGINE.check_models()
+    except BaseException as error:  # stay unhealthy: the deploy's health check fails
+        print("model check failed:", type(error).__name__, error, flush=True)
+        return
     READY.set()
     while True:  # let go of models nobody has used for a while
         time.sleep(30)
@@ -436,6 +500,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {"translatedText": translated, "flagged": flagged})
         except LookupError:
             self.reply(422, {"error": "Unsupported language pair"})
+        except Busy:
+            self.reply(503, {"error": "Busy"})
         except Exception as error:  # the text itself is never logged
             print("translate failed:", type(error).__name__, flush=True)
             self.reply(500, {"error": "Translation failed"})
