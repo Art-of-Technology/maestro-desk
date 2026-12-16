@@ -371,6 +371,10 @@ jobs:
         env:
           EXPECT_LEGACY_KYC: absent
 
+      - name: Translation service checks (no models needed)
+        working-directory: .
+        run: python3 translate/test_server.py
+
       - name: Knowledge extraction fixtures
         run: |
           sudo apt-get update -qq

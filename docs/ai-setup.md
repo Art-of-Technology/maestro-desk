@@ -30,6 +30,52 @@ headers. The browser does not receive the provider key.
   the customer's message as Suggested, then lists the customer's language
   first. This is done in the browser (`web/js/tickets/template-search.js`).
 
+## Translation (built-in service, provider as fallback)
+
+Translation is tried on our own service first and only then on the AI provider.
+
+- **Service:** `translate/` in this repo. It runs the University of Helsinki
+  Opus-MT "tc-big" models (licence CC-BY 4.0, credit: Helsinki-NLP / OPUS-MT,
+  Tiedemann et al.) with CTranslate2. The models are baked into the image at
+  pinned revisions; the running container downloads nothing and logs no text.
+  It has no public address: only the API reaches it, at `TRANSLATE_URL`.
+- **Languages loaded today:** English, Spanish, Finnish. Pairs without English
+  go through English. `GET /api/v1/ai/status` lists them as
+  `builtin_translation`.
+- **Request:** the browser still posts `action: 'translate'` to
+  `/api/v1/ai/messages`, now with `targetLanguage` (and optionally
+  `sourceLanguage`, `translateFormat: 'array'`). When the service has both
+  languages, the API answers from it before any credit is reserved and logs
+  `ai_usage_log` with model `built-in-translate`, cost 0. The email subject,
+  header, signature and footer of a reply take the same route.
+- **Fallback:** a language that is not loaded (including Cantonese, which has
+  no model), text whose language cannot be read, an outage, or an incomplete
+  answer all fall through to the provider path unchanged, which needs credit.
+  `engine: 'ai'` skips the service on purpose ("Improve with AI").
+- **Safety checks:** the service translates sentence by sentence and retries a
+  line as a whole if a number or a name went missing or the length is far off.
+  Web and email addresses and the brand name must also come back as written.
+  A text that still fails is returned with `flagged: true`: the app warns the
+  agent, and the email subject, header, signature and footer use the provider
+  instead. The service runs a few requests at a time and answers "busy" beyond
+  that, which also falls back.
+- **Terminology:** `translate/terms.json` rewrites wording the models misread
+  without context (Spanish "retiro" is read as "retreat" unless it says
+  "retiro de dinero"). Add entries there, with a test in
+  `translate/test_server.py`, when agents report a recurring wrong term.
+- **Settings:** `TRANSLATE_URL` (empty = service not used; staging and local
+  development leave it empty) and `TRANSLATE_API_KEY`, which must match the
+  service's own `TRANSLATE_API_KEY`. Production refuses to start with a URL
+  and no key, and the service refuses to start without a key unless
+  `TRANSLATE_ALLOW_NO_KEY=1` is set (developer machines only).
+- **Adding a language:** add its two models (to and from English) to
+  `translate/Dockerfile` and redeploy the service. Allow about 250 MB of
+  memory per model. The API needs no change.
+- **Running it locally:** `docker build -t respovia-translate translate`, then
+  `docker run -e TRANSLATE_ALLOW_NO_KEY=1 -p 127.0.0.1:5000:5000 respovia-translate` and set
+  `TRANSLATE_URL=http://127.0.0.1:5000`. The first build downloads about
+  1 GB of models.
+
 ## Production setup
 
 1. In Dokploy's **respovia-api** application, verify `ANTHROPIC_API_KEY` is

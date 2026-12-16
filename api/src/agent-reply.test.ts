@@ -432,6 +432,34 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
     }
   });
 
+  it('built-in translation sends a reply in the customer language with no AI credit and no provider call', async () => {
+    const { anthropic }=await import('./lib/anthropic.js');
+    const { builtinTranslate }=await import('./lib/builtin-translate.js');
+    const provider=spyOn(anthropic.messages,'create').mockRejectedValue(new Error('provider must not be called'));
+    const built=spyOn(builtinTranslate,'translate').mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'ES '+t), flagged: false }));
+    await sql`update workspaces set ai_credits_micro=0 where id=${ctx.wsId}`;
+    try {
+      const tid=await seedTicket(`AR-${RUN}-language-builtin`,{email:`language-builtin-${RUN}@acme.test`});
+      const res=await as(`/api/v1/tickets/${tid}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Su cuenta está lista.',reply_language:'Spanish'})});
+      expect(res.status).toBe(201);
+      expect(provider).not.toHaveBeenCalled();
+      expect(built).toHaveBeenCalled();
+      expect(built.mock.calls.every(call => call[1]==='Spanish')).toBe(true);
+      expect((await sql`select subject from tickets where id=${tid}`)[0].subject).toBe('ES Need help');
+      const rows=await sql`select model, cost_usd_micro::int as cost from ai_usage_log where workspace_id=${ctx.wsId} and created_at > now() - interval '1 minute' and model='built-in-translate'`;
+      expect(rows.length).toBeGreaterThan(0); expect(rows.every(r => r.cost===0)).toBe(true);
+      expect(Number((await sql`select ai_credits_micro from workspaces where id=${ctx.wsId}`)[0].ai_credits_micro)).toBe(0);
+      // A result that failed a safety check is never emailed: the provider is asked
+      // instead, and with no credit the reply is held back rather than sent wrong.
+      built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'BAD '+t), flagged: true }));
+      const other=await seedTicket(`AR-${RUN}-language-flagged`,{email:`language-flagged-${RUN}@acme.test`});
+      const held=await as(`/api/v1/tickets/${other}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Su cuenta está lista.',reply_language:'Spanish'})});
+      expect(held.status).toBe(502);
+      expect((await sql`select count(*)::int as n from ticket_messages where ticket_id=${other}`)[0].n).toBe(0);
+      expect((await sql`select subject from tickets where id=${other}`)[0].subject).toBe('Need help');
+    } finally { provider.mockRestore(); built.mockRestore(); }
+  });
+
   it('translation failure leaves the outbound ticket unsent and unchanged', async () => {
     const { anthropic }=await import('./lib/anthropic.js');
     const spy=spyOn(anthropic.messages,'create').mockRejectedValue(new Error('Provider unavailable'));

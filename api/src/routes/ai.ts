@@ -20,6 +20,7 @@ import { replyFeedback } from './reply-feedback.js';
 import { aiCreditAlerts } from './ai-credit-alerts.js';
 import { ReplySource, CUSTOMER_REPLY_INSTRUCTIONS, CUSTOMER_REPLY_TOOL, parseCustomerReply } from '../lib/customer-reply.js';
 import { classifyLanguageDetection, detectLanguageLocal, SUPPORTED_LANGUAGES } from '../lib/language-detection.js';
+import { builtinTranslate, BUILT_IN_TRANSLATE_MODEL } from '../lib/builtin-translate.js';
 
 const MODELS = ['claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-opus-4-7'] as const;
 // Recorded in ai_usage_log for work the server does itself, at no cost.
@@ -43,6 +44,12 @@ const RequestBody = z
     maxTokens: z.number().int().min(1).max(2048).default(1024),
     replyFormat: z.boolean().default(false),
     replyLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+    // Translation only. With a target language the built-in service is tried
+    // first; 'ai' asks for the provider (the agent chose "Improve with AI").
+    targetLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+    sourceLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+    translateFormat: z.enum(['text', 'array']).default('text'),
+    engine: z.enum(['auto', 'ai']).default('auto'),
     replySources: z.array(ReplySource).max(12).default([]),
     ticketId: z.string().uuid().optional(),
     replyContext: z.enum(['reply','note']).optional(),
@@ -100,6 +107,8 @@ ai.get('/status', async (c) => {
     models: MODELS,
     balance_micro: Number(workspace.ai_credits_micro),
     player_enrichment: workspace.ai_player_enrichment === true,
+    // Languages translated by our own service, with no AI credit.
+    builtin_translation: await builtinTranslate.languages(),
   });
 });
 
@@ -152,7 +161,7 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
   const userId = c.get('userId');
   const sql = getDb();
   const privacy = input.ticketId ? await ticketPrivacy(workspaceId, [input.ticketId]) : [];
-  const [privacyState] = await sql`select privacy_generation::text as generation, ai_player_enrichment from workspaces where id=${workspaceId}`;
+  const [privacyState] = await sql`select privacy_generation::text as generation, ai_player_enrichment, name from workspaces where id=${workspaceId}`;
   if (!privacyState) return c.json({ error: 'Workspace not found.' }, 404);
   const query = input.messages.filter((m) => m.role === 'user').at(-1)?.content || '';
   const historical = input.action === 'similar_reply';
@@ -184,6 +193,33 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
         ${Date.now() - started}, ${detection.outcome}, ${detection.failureCode})
     `;
     return c.json({ text: language, model: BUILT_IN_MODEL, cost_micro: 0 });
+  }
+  if (input.action === 'translate' && input.targetLanguage && input.engine === 'auto') {
+    // Built in when our own service has the languages loaded: no provider
+    // call and no workspace credit. Anything it cannot do (another language,
+    // an outage) falls through to the provider below, exactly as before.
+    const started = Date.now();
+    let texts: string[] | null = [query];
+    if (input.translateFormat === 'array') {
+      try {
+        const parsed: unknown = JSON.parse(query);
+        texts = Array.isArray(parsed) && parsed.length && parsed.every(item => typeof item === 'string') ? parsed as string[] : null;
+      } catch { texts = null; }
+    }
+    // The same checks as the provider path, before any text leaves the API.
+    await requireAvailableWorkspace(workspaceId, accessGeneration);
+    await requireTicketPrivacy(workspaceId, privacy);
+    const built = texts ? await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage, [String(privacyState.name || '')]) : null;
+    if (built) {
+      await requireAvailableWorkspace(workspaceId, accessGeneration);
+      await requireTicketPrivacy(workspaceId, privacy);
+      await sql`
+        insert into ai_usage_log (workspace_id, ticket_id, user_id, action, model, duration_ms)
+        values (${workspaceId}, ${input.ticketId ?? null}, ${userId}, ${input.action}, ${BUILT_IN_TRANSLATE_MODEL}, ${Date.now() - started})
+      `;
+      return c.json({ text: input.translateFormat === 'array' ? JSON.stringify(built.texts) : built.texts[0],
+        model: BUILT_IN_TRANSLATE_MODEL, cost_micro: 0, flagged: built.flagged });
+    }
   }
   const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!) : null;
   const previous = historical ? search : generic ? ticketContext : null;

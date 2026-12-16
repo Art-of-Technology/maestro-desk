@@ -115,6 +115,10 @@ const Env = z.object({
   // Private Dokploy webhook used by the CRON_SECRET-gated deploy relay.
   // GitHub-hosted runners cannot resolve the LAN-only Dokploy hostname, while
   // the production API can reach it from inside the company network.
+  // Built-in translation service (translate/ in this repo). Empty = not
+  // deployed: every translation uses the AI provider, as before.
+  TRANSLATE_URL: z.string().url().or(z.literal('')).default('').transform(v => v.replace(/\/+$/, '')),
+  TRANSLATE_API_KEY: z.string().default(''),
   DOKPLOY_WEB_DEPLOY_URL: z.string().url().or(z.literal('')).default(''),
   DOKPLOY_API_DEPLOY_URL: z.string().url().or(z.literal('')).default(''),
   // Maestro Connect — the iGaming platform's identity + data gateway.
@@ -191,6 +195,11 @@ const isProductionDeploy =
   process.env.VERCEL_ENV === 'production' ||
   (!process.env.VERCEL && process.env.NODE_ENV === 'production');
 if (isProductionDeploy) {
+  // The translation service is reachable by anything on its network; the key
+  // is what limits it to this API.
+  if (env.TRANSLATE_URL && !env.TRANSLATE_API_KEY) {
+    throw new Error('TRANSLATE_API_KEY must be set when TRANSLATE_URL is set in production.');
+  }
   const localhostVars = (['BETTER_AUTH_URL', 'APP_BASE_URL'] as const)
     .filter((k) => env[k].startsWith('http://localhost'));
   if (localhostVars.length > 0) {
