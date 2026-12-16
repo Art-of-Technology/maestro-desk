@@ -2,11 +2,13 @@ import { test, expect, mock, beforeEach } from 'bun:test';
 
 // A minimal page: one layer element holds whatever the preview last painted.
 let html = '', allowed = true, layers = 0, focused = 0, keydown = null;
+const session = { userId: 'agent-1' };
 const store = new Map();
 const elements = new Map();
 const element = id => {
   if (!html.includes(`id="${id}"`)) return null;
   if (!elements.has(id)) elements.set(id, { id, checked: false, focus() {} });
+  // (a repaint makes new elements, as innerHTML does in a browser)
   return elements.get(id);
 };
 globalThis.localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
@@ -19,6 +21,7 @@ globalThis.document = {
 };
 globalThis.window = { escHtml: s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])) };
 const actions = {};
+mock.module('../web/js/core/state.js', () => ({ SESSION: session }));
 mock.module('../web/js/core/permissions.js', () => ({ can: () => allowed }));
 mock.module('../web/js/core/event-delegation.js', () => ({ registerActions: map => Object.assign(actions, map) }));
 const preview = await import('../web/js/ai/reply-preview.js');
@@ -29,7 +32,7 @@ let backs = 0;
 const hooks = (extra = {}) => ({ writtenLanguage: 'English', improve: async () => ({ ...translated, translation: 'Hola Maria, mejorado', builtIn: false }),
   translateBack: async text => { backs++; return { translation: 'BACK ' + text }; }, ...extra });
 const key = name => { let stopped = 0, prevented = 0; keydown({ key: name, stopPropagation() { stopped++; }, preventDefault() { prevented++; } }); return { stopped, prevented }; };
-beforeEach(() => { html = ''; allowed = true; layers = 0; focused = 0; backs = 0; keydown = null; store.clear(); elements.clear(); });
+beforeEach(() => { session.userId = 'agent-1'; html = ''; allowed = true; layers = 0; focused = 0; backs = 0; keydown = null; store.clear(); elements.clear(); });
 
 test('shows the translation and the translate-back, and Send returns it', async () => {
   const pending = preview.confirmTranslatedReply(translated, hooks());
@@ -102,6 +105,20 @@ test('Improve with AI replaces the translation; a refusal or a different languag
   }
 });
 
+test('a tick made while the translate-back is loading survives, and a flagged translate-back says so', async () => {
+  let release;
+  const pending = preview.confirmTranslatedReply(translated, hooks({ translateBack: () => new Promise(resolve => { release = resolve; }) }));
+  await tick();
+  expect(html).toContain('Translating back');
+  element('reply-preview-skip').checked = true;
+  release({ translation: 'BACK text', flagged: true }); await tick();
+  expect(html).toContain('BACK text');
+  expect(html).toContain('The translate-back itself did not pass an automatic check');
+  expect(element('reply-preview-skip').checked).toBe(true);
+  actions['replyPreview.send'](); await pending;
+  expect(preview.replyPreviewEnabled()).toBe(false);
+});
+
 test('Improve with AI is hidden without the AI permission', async () => {
   allowed = false;
   const pending = preview.confirmTranslatedReply(translated, hooks());
@@ -111,6 +128,11 @@ test('Improve with AI is hidden without the AI permission', async () => {
 });
 
 test('a language only AI translates is not translated back until the agent asks', async () => {
+  // Also when the reply was translated for free but the language to check in is not known to be.
+  const unknown = preview.confirmTranslatedReply(translated, hooks({ freeCheck: false }));
+  await tick();
+  expect(backs).toBe(0); expect(html).toContain('Translate back to check');
+  actions['replyPreview.back'](); await unknown;
   const german = { ...translated, translatedTo: 'German', builtIn: false };
   const pending = preview.confirmTranslatedReply(german, hooks());
   await tick();
@@ -130,6 +152,10 @@ test('"Don\'t show this again" skips later previews until switched back on, exce
   element('reply-preview-skip').checked = true;
   actions['replyPreview.send'](); await pending;
   expect(preview.replyPreviewEnabled()).toBe(false);
+  // The choice belongs to this agent only.
+  session.userId = 'agent-2'; expect(preview.replyPreviewEnabled()).toBe(true);
+  session.userId = ''; expect(preview.replyPreviewEnabled()).toBe(true);
+  session.userId = 'agent-1';
   html = '';
   expect(await preview.confirmTranslatedReply(translated, hooks())).toBe(translated);
   expect(html).toBe('');

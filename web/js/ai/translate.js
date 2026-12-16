@@ -363,6 +363,10 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
   const writtenLanguage = result.writtenLanguage || AGENT_PREFERRED_LANG;
   return confirmTranslatedReply(result, {
     writtenLanguage,
+    // Free only when our own service translated the reply out of a language
+    // it recognised: then it can translate back into that language too. A
+    // fallback to the reading language may be one only AI translates.
+    freeCheck: !!result.builtIn && !!result.writtenLanguage,
     // The same text into the same language, by the AI provider: nothing is
     // detected again, so the language cannot change under the agent.
     improve: async () => {

@@ -125,7 +125,7 @@ export default async page => {
       }
       if(scenario==='optional-reason') await p.locator('#reply-preview-skip').check();
       await previewSend.click();
-      if(scenario==='optional-reason') check(await p.evaluate(()=>localStorage.getItem('reply_translation_preview')==='off'),'“Don’t show this again” is remembered');
+      if(scenario==='optional-reason') check(await p.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('reply_translation_preview:send-close-')&&localStorage.getItem(k)==='off')),'“Don’t show this again” is remembered');
     }
     if(['translation-failed','send-failed','not-emailed','switched-tab'].includes(scenario)) {
       await p.locator('#closure-error').filter({hasText:'not confirmed sent'}).waitFor();

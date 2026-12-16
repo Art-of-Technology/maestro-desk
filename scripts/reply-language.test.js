@@ -259,6 +259,7 @@ test('a translated reply is checked by the agent before sending, and plain sends
   const sent=await tx.prepareAndConfirmCustomerReply(t,'Hello',null);
   expect(sent.translatedTo).toBe('Spanish'); expect(previews).toHaveLength(1);
   expect(previews[0].hooks.writtenLanguage).toBe('English');
+  expect(previews[0].hooks.freeCheck).toBe(false);                      // this fixture translated with AI
   // The server is told both languages, so it can translate without the AI provider.
   const translate=requests.find(r => r.action==='translate');
   expect(translate.targetLanguage).toBe('Spanish'); expect(translate.sourceLanguage).toBe('English'); expect(translate.engine).toBeUndefined();

@@ -9,12 +9,17 @@
 // inside another window (the closure reason when sending and closing), and
 // that window must still be there when the agent chooses Send or goes back.
 
+import { SESSION } from '../core/state.js';
 import { can } from '../core/permissions.js';
 import { registerActions } from '../core/event-delegation.js';
 
-const KEY = 'reply_translation_preview';
-export const replyPreviewEnabled = () => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } };
-export function setReplyPreviewEnabled(on) { try { on ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, 'off'); } catch { /* storage blocked: the preview stays on */ } }
+// One choice per agent: another person signing in on this browser keeps the preview.
+const key = () => 'reply_translation_preview:' + (SESSION?.userId || '');
+export const replyPreviewEnabled = () => { try { return !SESSION?.userId || localStorage.getItem(key()) !== 'off'; } catch { return true; } };
+export function setReplyPreviewEnabled(on) {
+  if (!SESSION?.userId) return;
+  try { on ? localStorage.removeItem(key()) : localStorage.setItem(key(), 'off'); } catch { /* storage blocked: the preview stays on */ }
+}
 
 let open = null; // { finish, improve, send, back, check }
 
@@ -42,16 +47,15 @@ export function previewText(result) {
  * same language; `translateBack(text, from)` returns { translation } or
  * { error }.
  */
-export function confirmTranslatedReply(result, { improve, translateBack, writtenLanguage }) {
+export function confirmTranslatedReply(result, { improve, translateBack, writtenLanguage, freeCheck = !!result?.builtIn }) {
   if (!result?.translatedTo) return Promise.resolve(result);
   // A translation that failed a safety check is shown whatever the preference says.
   if (!replyPreviewEnabled() && !result.flagged) return Promise.resolve(result);
   open?.finish(null);
   return new Promise(resolve => {
-    // Translating back is free when our own service made the translation.
-    // For a language only the AI provider handles it would spend credit, so
-    // there the agent asks for it.
-    const freeCheck = !!result.builtIn;
+    // Translating back is automatic only when the caller knows it is free
+    // (our own service handles both languages). Otherwise it would spend AI
+    // credit, so the agent asks for it.
     let current = result, busy = false, round = 0, back = { state: freeCheck ? 'loading' : 'ask' }, notice = '';
     const returnFocus = document.activeElement;
     const layer = document.createElement('div');
@@ -81,6 +85,10 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
     }
     const esc = text => window.escHtml(String(text ?? ''));
     function paint() {
+      // Repainting must not undo what the agent already did in the window.
+      const skip = !!document.getElementById('reply-preview-skip')?.checked;
+      const focusAction = layer.contains?.(document.activeElement) ? document.activeElement?.dataset?.action : null;
+      const skipFocused = document.activeElement?.id === 'reply-preview-skip';
       const canImprove = can('tools.ai') && current.builtIn;
       const backHtml = back.state === 'done' ? esc(back.text)
         : back.state === 'loading' ? '<em>Translating back…</em>'
@@ -98,6 +106,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
           ${current.flagged ? '<p class="reply-preview-warning" role="alert">Check amounts, names and links: part of this translation did not pass an automatic check.</p>' : ''}
           <div class="form-label" style="margin-top:14px">Translated back into ${esc(writtenLanguage || 'your language')}, so you can check the meaning</div>
           <div class="reply-preview-text reply-preview-back" id="reply-preview-back" role="status">${backHtml}</div>
+          ${back.state === 'done' && back.flagged ? '<p class="reply-preview-warning" role="alert">The translate-back itself did not pass an automatic check, so compare amounts, names and links with care.</p>' : ''}
           <p class="reply-preview-warning" id="reply-preview-notice" role="alert" ${notice ? '' : 'hidden'}>${esc(notice)}</p>
           <p class="reply-preview-hint">${current.builtIn ? 'Translated by Respovia. No AI credit is used.' : 'Translated with AI.'} Going back keeps your draft.</p>
           ${current.flagged ? '' : '<label class="reply-preview-skip"><input type="checkbox" id="reply-preview-skip"> Don’t show this again. You can switch it back on in Settings.</label>'}
@@ -108,7 +117,10 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
           </div>
         </div>
         </div>`;
-      document.getElementById('reply-preview')?.focus?.();
+      const box = document.getElementById('reply-preview-skip');
+      if (box && skip) box.checked = true;
+      const target = skipFocused ? box : focusAction ? layer.querySelector?.(`[data-action="${focusAction}"]:not([disabled])`) : null;
+      (target || document.getElementById('reply-preview'))?.focus?.();
     }
     async function check() {
       const mine = ++round, checked = current;
@@ -117,7 +129,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
       try { answer = await translateBack(previewText(checked), checked.translatedTo); }
       catch { answer = { error: true }; }
       if (mine !== round || !open || open.finish !== finish) return;
-      back = answer?.translation ? { state: 'done', text: answer.translation } : { state: 'failed' };
+      back = answer?.translation ? { state: 'done', text: answer.translation, flagged: !!answer.flagged } : { state: 'failed' };
       paint();
     }
     open = {
