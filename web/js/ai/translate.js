@@ -21,26 +21,28 @@ import { suggestedCustomerLanguage } from '../tickets/jurisdiction-language.js';
 import { CURRENT_TICKET } from '../core/state.js';
 import { callClaude } from './client.js';
 import { translateFormatted } from './formatted-translation.js';
+import { confirmTranslatedReply } from './reply-preview.js';
 import { messageTranslationRequest, translationScope } from './translation-cache.js';
 import { openTicket } from '../tickets/detail.js';
 import { showModal } from '../core/modal.js';
 import { registerActions } from '../core/event-delegation.js';
-import { TRANSLATOR_LANGS } from './languages.js';
+import { TRANSLATOR_LANGS, translationFields } from './languages.js';
 
 export let AGENT_PREFERRED_LANG = localStorage.getItem('agent_preferred_lang') || 'English';
 
 export { TRANSLATOR_LANGS };
 
-export async function translateText(text, targetLang, request = callClaude) {
+export async function translateText(text, targetLang, request = callClaude, options = {}) {
   if (!text || !text.trim()) return { error: 'No text to translate.' };
   try {
-    const { text: translation, error } = await request({
+    const { text: translation, error, data } = await request({
       system: `You are a translator. Translate the following text into ${targetLang || 'English'}. Preserve paragraphs, line breaks, lists and existing formatting. Output ONLY the translated text — no labels, no preamble, no quotes. If the text is already in the target language, return it unchanged.`,
       messages: [{ role: 'user', content: text }],
       maxTokens: 1000,
       action: 'translate',
+      ...translationFields(targetLang || 'English', options),
     });
-    return translation ? { translation } : { error: error || 'Could not translate.' };
+    return translation ? { translation, builtIn: data?.model === 'built-in-translate', flagged: !!data?.flagged } : { error: error || 'Could not translate.' };
   } catch (e) {
     return { error: 'Translation failed: ' + (e?.message || 'network error') };
   }
@@ -79,8 +81,8 @@ async function translateMessageContent(ticket, message, index, target) {
   const result = language?.toLowerCase() === target.toLowerCase() && (message.translatedTo || String(message.t).length <= 600)
     ? { translation: message.t, translationHtml: message.html || null }
     : message.html
-    ? await translateFormatted(message.html, target, cachedRequest)
-    : await translateText(message.t, target, cachedRequest);
+    ? await translateFormatted(message.html, target, cachedRequest, { source: language })
+    : await translateText(message.t, target, cachedRequest, { source: language });
   if (result.error) throw new Error(result.error);
   if (source !== messageTranslationSource(message) || scope !== translationScope()) return;
   message.translation = result.translation;
@@ -307,7 +309,8 @@ export function retryCustomerLanguage(ticketId) {
   return ensureCustomerLanguage(t, { refresh: true });
 }
 
-export async function prepareCustomerReply(t, text, html, request = callClaude) {
+// `options.engine: 'ai'` asks for the AI provider on purpose ("Improve with AI").
+export async function prepareCustomerReply(t, text, html, request = callClaude, options = {}) {
   initialiseReplyLanguage(t);
   if (!text.trim()) {
     const language = await ensureCustomerLanguage(t);
@@ -331,10 +334,27 @@ export async function prepareCustomerReply(t, text, html, request = callClaude) 
   if (!language) throw new Error('Choose the customer language before sending. Your draft has been kept.');
   const writtenLanguage = await detectLanguage(text, request, true, t._uuid);
   if (writtenLanguage === language) return { translation: text, translationHtml: html, translatedTo: null, replyLanguage: writtenLanguage };
-  const result = html ? await translateFormatted(html, language, request) : await translateText(text, language, request);
-  // Translation is the part that needs AI credit; say why when it is refused.
+  const how = { source: writtenLanguage, engine: options.engine };
+  const result = html ? await translateFormatted(html, language, request, how) : await translateText(text, language, request, how);
   if (result.error || !result.translation?.trim()) throw new Error(`Could not translate the reply. Your draft has been kept. ${result.error || 'Try again before sending.'}`);
-  return { ...result, translatedTo: language, replyLanguage: language };
+  return { ...result, translatedTo: language, replyLanguage: language, writtenLanguage };
+}
+
+/**
+ * prepareCustomerReply, then the agent's check of the translation (see
+ * reply-preview.js). Resolves with the result to send, or null when the agent
+ * went back to the draft. Throws exactly as prepareCustomerReply does.
+ */
+export async function prepareAndConfirmCustomerReply(t, text, html, { beforePreview } = {}) {
+  const result = await prepareCustomerReply(t, text, html);
+  if (!result.translatedTo) return result;
+  beforePreview?.();
+  const writtenLanguage = result.writtenLanguage || AGENT_PREFERRED_LANG;
+  return confirmTranslatedReply(result, {
+    writtenLanguage,
+    improve: () => prepareCustomerReply(t, text, html, callClaude, { engine: 'ai' }),
+    translateBack: (translated, from) => translateText(translated, writtenLanguage, callClaude, { source: from }),
+  });
 }
 
 export function toggleAutoTranslateReplies(ticketId, on) {
@@ -400,7 +420,7 @@ export function showTranslatorModal(prefillText) {
         <span id="tx-status" style="font-family:'DM Mono',monospace;font-size:11px;color:var(--ink3)"></span>
       </div>
     </div>
-    <div style="margin-top:10px;font-size:11px;color:var(--ink3);line-height:1.5">Uses your workspace AI connection and credit.</div>
+    <div style="margin-top:10px;font-size:11px;color:var(--ink3);line-height:1.5">English, Spanish and Finnish are translated by Respovia at no cost. Other languages use your workspace AI connection and credit.</div>
   `, null, null);
 }
 

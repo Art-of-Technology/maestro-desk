@@ -36,7 +36,7 @@ import {
   translateText,
   toggleThreadTranslate, toggleAutoTranslateReplies,
   setCustomerLanguage, retryCustomerLanguage, hasMessageTranslation, hasSubjectTranslation, ensureConversationTranslation,
-  initialiseReplyLanguage, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareCustomerReply, latestCustomerText,
+  initialiseReplyLanguage, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareAndConfirmCustomerReply, latestCustomerText,
 } from '../ai/translate.js';
 import { aiAction } from '../ai/reply.js';
 import { showPreviousReplies } from '../ai/previous-replies.js';
@@ -1411,7 +1411,9 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
   if (tab !== 'note' && !withoutAI) {
     setAiThinking(true);
     try {
-      const res = await prepareCustomerReply(t, txt, draftHtml);
+      // A translated reply is shown to the agent first; null = back to the draft.
+      const res = await prepareAndConfirmCustomerReply(t, txt, draftHtml, { beforePreview: () => setAiThinking(false) });
+      if (!res) return false;
       outgoing = res.translation;
       outgoingHtml = res.translationHtml || null;
       translatedTo = res.translatedTo;

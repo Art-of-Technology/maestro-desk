@@ -28,6 +28,7 @@ import { AI_MODEL, AI_MODELS, setAIModel, getAIStatus, checkAIConnection, checkA
 import {
   AGENT_PREFERRED_LANG, TRANSLATOR_LANGS, setAgentPreferredLang,
 } from '../ai/translate.js';
+import { replyPreviewEnabled, setReplyPreviewEnabled } from '../ai/reply-preview.js';
 import { refreshNotifBadge } from '../notifications/index.js';
 import { renderSoundSettings } from '../notifications/sound.js';
 import { apiGet, apiPost, apiPatch, API_BASE, getWorkspaceId, getJwt } from '../core/api-client.js';
@@ -702,8 +703,12 @@ function settingsLanguage() {
         </select>
       </div>
       <div style="font-size:11px;color:var(--ink3);font-family:'DM Mono',monospace;margin-top:8px">
-        Preferred language: ${AGENT_PREFERRED_LANG}. Uses your workspace AI connection.
+        Preferred language: ${AGENT_PREFERRED_LANG}. English, Spanish and Finnish are translated by Respovia; other languages use your workspace AI connection.
       </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:13px;color:var(--ink2);line-height:1.5">
+        <input type="checkbox" id="set-reply-preview" data-change-action="settings.setReplyPreview" ${replyPreviewEnabled() ? 'checked' : ''} style="margin-top:3px">
+        <span>Show me a translated reply before it is sent. The preview also translates it back into your language so you can check the meaning.</span>
+      </label>
     </div>`;
 }
 
@@ -842,6 +847,7 @@ registerChangeActions({
   'settings.setAssignmentEmail':(ds, el) => setEmailPref('assignment_email_enabled', el.checked),
   'settings.setAiModel':    (ds, el) => { setAIModel(el.value); const node = document.getElementById('ai-connection-result'); if (node) node.textContent = ''; },
   'settings.setLang':       (ds, el) => setAgentPreferredLang(el.value),
+  'settings.setReplyPreview': (ds, el) => setReplyPreviewEnabled(el.checked),
   'settings.setKbCfg':      setKbCfgHandler,
 });
 

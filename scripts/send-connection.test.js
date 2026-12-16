@@ -88,7 +88,7 @@ test('preparation connection failures offer a check without sending or clearing 
       replyRecipientPayload: () => ({ to: ['customer@example.test'], cc: [] }),
       latestCustomerText: () => ({ text: 'Question' }), confirmIfOthersComposing: async () => true,
       setAiThinking: value => thinking.push(value),
-      prepareCustomerReply: async () => {
+      prepareAndConfirmCustomerReply: async () => {
         if (scenario === 'ticket') context.CURRENT_TICKET = 'T2';
         if (scenario === 'workspace') context.getWorkspaceId = () => 'other';
         if (scenario === 'session') context.getJwt = () => 'other';

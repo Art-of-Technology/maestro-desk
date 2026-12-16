@@ -33,7 +33,7 @@ test('new ticket changes each selected status only after confirmed sending and v
         getWorkspaceId: () => 'workspace', getJwt: () => 'session', isSessionApiBacked: () => true,
         loadStatusOptions: async () => {}, statusOptionsState: () => ({ ready: true }),
         statusChoice: () => ({ is_active: true, reason_required: outcome === 'reason-missing', reasons: [] }),
-        prepareCustomerReply: async () => ({ translation: 'Hello', replyLanguage: 'English' }),
+        prepareAndConfirmCustomerReply: async () => ({ translation: 'Hello', replyLanguage: 'English' }),
         createOnServer: async (_snapshot, options) => { creates++; sentAction = options.afterSend; return { displayId: ticket.id, emailed: outcome === 'sent' }; },
         loadTicketDetail: async () => {},
         applySentStatus: async (...args) => updates.push(args),
@@ -46,6 +46,27 @@ test('new ticket changes each selected status only after confirmed sending and v
       expect(ticket.status).toBe('open');
     }
   }
+});
+
+test('going back from the translation preview creates nothing, keeps the form usable and shows no error', async () => {
+  const functions = wizard.slice(wizard.indexOf('async function confirmSend('), wizard.indexOf('async function createOnServer('));
+  let creates = 0; const busy = [], toasts = [];
+  await runInNewContext(functions + 'confirmSend()', {
+    NT: { busy: false, statusAfterSend: '', closeReason: '', files: [], customer: { uuid: 'customer' }, scope: 'one' },
+    TICKETS: [], can: () => true,
+    visible:()=>true,currentWorkspace:()=>true,harvestWorkspace(){},validateStep1:()=>true,catOptions:()=>[],recipientPayload:()=>({to:['synthetic@example.test']}),unresolvedVariables:()=>[],closeWorkspace(){},
+    document: { getElementById: id => ({ value: id === 'nt2-msg' ? 'Hello' : '', checkValidity:()=>true,focus() {} }) },
+    required: () => false, alert() {}, setBusy: value => busy.push(value), showToast: message => toasts.push(message),
+    getWorkspaceId: () => 'workspace', getJwt: () => 'session', isSessionApiBacked: () => true,
+    loadStatusOptions: async () => {}, statusOptionsState: () => ({ ready: true }), statusChoice: () => null,
+    prepareAndConfirmCustomerReply: async () => null,
+    createOnServer: async () => { creates++; return { displayId: 'TK-NEW', emailed: true }; },
+    closeModal() { throw Error('The form must stay open'); }, resetNT() { throw Error('The draft must be kept'); },
+    updateNavBadges() {}, openTicket() {}, console: { error() {} },
+  });
+  expect(creates).toBe(0);
+  expect(toasts).toEqual([]);
+  expect(busy.at(-1)).toBe(false);
 });
 
 test('post-send retry changes status only and ignores stale sessions and repeated clicks', async () => {

@@ -26,7 +26,7 @@ import { showToast } from '../core/toast.js';
 import { statusChoice, loadStatusOptions, statusOptionsState } from './status-options.js';
 import { sendActions, SEND_ACTIONS, SEND_WITHOUT_AI_HINT } from './send-actions.js';
 import { statusReasonField } from './status-reasons.js';
-import { TRANSLATOR_LANGS, prepareCustomerReply, setCustomerLanguage } from '../ai/translate.js';
+import { TRANSLATOR_LANGS, prepareAndConfirmCustomerReply, setCustomerLanguage } from '../ai/translate.js';
 import { suggestedCustomerLanguage } from './jurisdiction-language.js';
 import { refreshCustomerAccount } from '../customers/account-refresh.js';
 import { showCloseTickets, applyClosedTicket } from './closure.js';
@@ -826,12 +826,16 @@ async function saveAsDraft() {
 // Single funnel for every create trigger. An unexpected throw anywhere in
 // the path must not leave the modal frozen (NT.busy true, every button
 // disabled) with no way forward — surface it and unfreeze.
+// The agent chose "Back to draft" in the translation preview. Not an error.
+class PreviewCancelled extends Error {}
+
 async function finishCreate(args) {
   const scope = NT.scope;
   try {
     await runCreate(args);
   } catch (err) {
     if (!currentWorkspace() || NT.scope !== scope) return;
+    if (err instanceof PreviewCancelled) { setBusy(false); return; }
     console.error('[new-ticket] create failed:');
     showToast(`Couldn't finish creating the ticket: ${err?.message || err}`, 'error', 8000);
     setBusy(false);
@@ -869,8 +873,10 @@ async function runCreate({ message, send, withoutAI = false, statusAfterSend = '
   let displayId, keptDraft = false, emailed = false;
   if (isApiBacked) {
     if (send && message && !withoutAI) {
-      const prepared = await prepareCustomerReply({ autoTranslateReplies: !!snapshot.replyLanguage,
+      const prepared = await prepareAndConfirmCustomerReply({ autoTranslateReplies: !!snapshot.replyLanguage,
         customerLanguageManual: !!snapshot.replyLanguage, detectedCustomerLang: snapshot.replyLanguage || null }, message, snapshot.messageHtml);
+      // The agent went back from the translation preview: nothing is created or sent.
+      if (!prepared) throw new PreviewCancelled();
       // "As written" with a message too short to judge is sent unlabelled.
       if (!prepared.replyLanguage && snapshot.replyLanguage) throw new Error('Choose a reply language before sending. Your draft has been kept.');
       if (workspace !== getWorkspaceId() || jwt !== getJwt()) throw new Error('Your workspace or session changed. Reopen the ticket form before sending.');

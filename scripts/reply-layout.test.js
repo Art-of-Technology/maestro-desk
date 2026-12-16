@@ -108,7 +108,7 @@ test('sending closes replies, including expanded and send-and-resolve, but failu
       getWorkspaceId: () => 'workspace', getJwt: () => 'session',
     loadStatusOptions: async () => {}, statusOptionsState: () => ({ ready: true }), statusChoice: () => ({ is_active: true }), replyRecipientPayload: () => ({ to: ['customer@example.test'], cc: [] }),
       latestCustomerText: () => ({ text: 'Hello' }), confirmIfOthersComposing: async () => true,
-      setAiThinking() {}, prepareCustomerReply: async () => ({ translation: text }),
+      setAiThinking() {}, prepareAndConfirmCustomerReply: async () => ({ translation: text }),
       replyWarnings: () => [], loadMessageReview: () => null, confirmedReplySuggestion: () => null,
       pendingAttachmentIds: () => [], renderPendingAttachments() {}, attachmentsUploading:()=>false, parseMentions: () => [],
       apiPost: async (_path, body) => {
