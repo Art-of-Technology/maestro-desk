@@ -115,6 +115,10 @@ const Env = z.object({
   // Private Dokploy webhook used by the CRON_SECRET-gated deploy relay.
   // GitHub-hosted runners cannot resolve the LAN-only Dokploy hostname, while
   // the production API can reach it from inside the company network.
+  // Built-in translation service (translate/ in this repo). Empty = not
+  // deployed: every translation uses the AI provider, as before.
+  TRANSLATE_URL: z.string().url().or(z.literal('')).default('').transform(v => v.replace(/\/+$/, '')),
+  TRANSLATE_API_KEY: z.string().default(''),
   DOKPLOY_WEB_DEPLOY_URL: z.string().url().or(z.literal('')).default(''),
   DOKPLOY_API_DEPLOY_URL: z.string().url().or(z.literal('')).default(''),
   // Maestro Connect — the iGaming platform's identity + data gateway.

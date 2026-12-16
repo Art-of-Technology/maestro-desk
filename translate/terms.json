@@ -1,0 +1,14 @@
+{
+  "_about": "Wording the models get wrong without context, rewritten in the SOURCE text before translating so the model picks the gambling meaning. One list per direction (source-target). 'find' is a case-insensitive regular expression; 'use' is the replacement (\\1 = first group). Test a new entry with real sentences before shipping it.",
+  "es-en": [
+    { "find": "\\bretiro(s?)\\b(?!\\s+de\\s+(?:dinero|fondos|efectivo|saldo))", "use": "retiro\\1 de dinero" }
+  ],
+  "en-fi": [
+    { "find": "\\bwithdrawal(s?)\\b(?!\\s+(?:request|limit|method|fee))", "use": "money withdrawal\\1" },
+    { "find": "\\bself-exclusion\\b", "use": "gambling self-exclusion" }
+  ],
+  "en-es": [
+    { "find": "\\bslots\\b", "use": "slot machines" },
+    { "find": "\\b(your|the|my) balance\\b", "use": "\\1 account balance" }
+  ]
+}

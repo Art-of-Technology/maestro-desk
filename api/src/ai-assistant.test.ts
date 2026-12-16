@@ -122,7 +122,7 @@ dbTests('authenticated AI assistant', () => {
   it('returns only safe status fields and checks model access without spending credit', async () => {
     const status = await app.request('/api/v1/ai/status', { headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': workspaceId } });
     expect(status.status).toBe(200);
-    expect(Object.keys(await status.json() as object).sort()).toEqual(['balance_micro', 'configured', 'models', 'player_enrichment']);
+    expect(Object.keys(await status.json() as object).sort()).toEqual(['balance_micro', 'builtin_translation', 'configured', 'models', 'player_enrichment']);
     expect(status.headers.get('Cache-Control')).toBe('no-store');
     expect((await request('/check', { model: 'claude-sonnet-4-6' })).status).toBe(200);
     expect(createSpy).not.toHaveBeenCalled();
@@ -186,6 +186,56 @@ dbTests('authenticated AI assistant', () => {
     })).status).toBe(400);
     // Another brand's member still cannot use it.
     expect((await request('/messages', { ...payload, action: 'detect_language' }, otherWorkspaceId)).status).toBe(403);
+  });
+
+  it('translates on the built-in service with no provider call and no credit, and falls back when it cannot', async () => {
+    const { builtinTranslate } = await import('./lib/builtin-translate.js');
+    const built = spyOn(builtinTranslate, 'translate');
+    const translate = (extra: Record<string, unknown>, content = 'Hola, necesito ayuda con mi retiro.') =>
+      request('/messages', { ...payload, action: 'translate', messages: [{ role: 'user', content }], ...extra });
+    try {
+      await sql`update workspaces set ai_credits_micro = 0 where id = ${workspaceId}`;
+      createSpy.mockImplementation(async () => { throw new Error('provider must not be called'); });
+      built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'EN ' + t), flagged: false }));
+      const plain = await translate({ targetLanguage: 'English', sourceLanguage: 'Spanish' });
+      expect(plain.status).toBe(200);
+      expect(await plain.json()).toEqual({ text: 'EN Hola, necesito ayuda con mi retiro.', model: 'built-in-translate', cost_micro: 0, flagged: false });
+      expect(built.mock.calls[0]).toEqual([['Hola, necesito ayuda con mi retiro.'], 'English', 'Spanish']);
+      // Formatted messages arrive as a JSON array of text pieces and go back the same way.
+      built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'EN ' + t), flagged: true }));
+      const array = await translate({ targetLanguage: 'English', translateFormat: 'array' }, JSON.stringify(['Hola', ' mundo ']));
+      expect(await array.json()).toEqual({ text: JSON.stringify(['EN Hola', 'EN  mundo ']), model: 'built-in-translate', cost_micro: 0, flagged: true });
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(await balance()).toBe(0);
+      const rows = await sql`select action, model, user_id, cost_usd_micro::int from ai_usage_log where workspace_id = ${workspaceId}`;
+      expect(rows.map(row => ({ ...row }))).toEqual(Array(2).fill({ action: 'translate', model: 'built-in-translate', user_id: userId, cost_usd_micro: 0 }));
+      // Another brand's member still cannot use it.
+      expect((await translate({ targetLanguage: 'English' })).status).toBe(200);
+      expect((await request('/messages', { ...payload, action: 'translate', targetLanguage: 'English' }, otherWorkspaceId)).status).toBe(403);
+
+      // What the built-in service cannot do goes to the provider, exactly as before.
+      built.mockImplementation(async () => null);
+      expect((await translate({ targetLanguage: 'German' })).status).toBe(402);
+      await sql`update workspaces set ai_credits_micro = 1000000 where id = ${workspaceId}`;
+      createSpy.mockImplementation(async () => response);
+      const fallback = await translate({ targetLanguage: 'German' });
+      expect((await fallback.json() as { model: string }).model).toBe('claude-sonnet-4-6');
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      // A malformed array is not sent to the built-in service.
+      built.mockClear();
+      await translate({ targetLanguage: 'English', translateFormat: 'array' }, '{"not":"an array"}');
+      expect(built).not.toHaveBeenCalled();
+      // 'Improve with AI' goes straight to the provider; without a target language nothing changes.
+      built.mockImplementation(async (texts: string[]) => ({ texts, flagged: false }));
+      await translate({ targetLanguage: 'English', engine: 'ai' });
+      await translate({});
+      expect(built).not.toHaveBeenCalled();
+      expect(createSpy).toHaveBeenCalledTimes(4);
+      // Unknown languages are refused.
+      expect((await translate({ targetLanguage: 'Klingon' })).status).toBe(400);
+      const status = await (await app.request('/api/v1/ai/status', { headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': workspaceId } })).json() as { builtin_translation: string[] };
+      expect(status.builtin_translation).toEqual([]);
+    } finally { built.mockRestore(); }
   });
 
   it('reserves credit atomically so concurrent calls cannot spend the same balance', async () => {
