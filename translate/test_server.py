@@ -24,6 +24,69 @@ class FakeEngine(server.Engine):
         return [self.model(s) for s in prepared]
 
 
+class Pool(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.loads = []
+        self.freed = 0
+        def freed():
+            self.freed += 1
+        self.pool = server.ModelPool(lambda key: self.loads.append(key) or "model " + key, limit=2, idle=100, clock=lambda: self.now, freed=freed)
+
+    def use(self, key):
+        with self.pool.use(key) as model:
+            return model
+
+    def test_keeps_the_two_most_recently_used(self):
+        self.assertEqual(self.use("a"), "model a")
+        self.use("b"); self.use("a"); self.use("c")           # b is the least recently used: it goes
+        self.assertEqual(self.pool.loaded(), ["a", "c"])
+        self.assertEqual(self.freed, 1)                       # memory handed back before c was loaded
+        self.use("a"); self.use("c")
+        self.assertEqual(self.loads, ["a", "b", "c"])         # nothing loaded twice while it stayed
+        self.use("b")
+        self.assertEqual(self.loads, ["a", "b", "c", "b"])
+        self.assertEqual(self.pool.loaded(), ["c", "b"])
+
+    def test_a_model_in_use_is_never_unloaded(self):
+        import threading
+        with self.pool.use("a"), self.pool.use("b"):
+            waiting = threading.Thread(target=self.use, args=("c",))
+            waiting.start(); waiting.join(0.2)
+            self.assertTrue(waiting.is_alive())               # both in use: the third waits
+            self.assertEqual(self.pool.loaded(), ["a", "b"])
+            self.now = 1000
+            self.assertEqual(self.pool.drop_idle(), 0)
+        waiting.join(5)
+        self.assertFalse(waiting.is_alive())
+        self.assertEqual(len(self.pool.loaded()), 2)
+        self.assertIn("c", self.pool.loaded())
+
+    def test_idle_models_are_let_go(self):
+        self.use("a"); self.now = 60; self.use("b"); self.now = 120
+        self.assertEqual(self.pool.drop_idle(), 1)
+        self.assertEqual(self.pool.loaded(), ["b"])
+        self.now = 500
+        self.assertEqual(self.pool.drop_idle(), 1)
+        self.assertEqual(self.pool.loaded(), [])
+        never = server.ModelPool(lambda key: key, idle=0, clock=lambda: 10 ** 9)
+        with never.use("a"):
+            pass
+        self.assertEqual(never.drop_idle(), 0)
+
+    def test_a_failed_load_leaves_room_for_the_next(self):
+        def load(key):
+            if key == "bad":
+                raise OSError("missing")
+            return key
+        pool = server.ModelPool(load, limit=1)
+        with self.assertRaises(OSError):
+            with pool.use("bad"):
+                pass
+        with pool.use("good") as model:
+            self.assertEqual(model, "good")
+
+
 class Splitting(unittest.TestCase):
     def test_sentences(self):
         self.assertEqual(server.split_sentences("Hello Maria. Your limit is 3.5 per day! OK?"),

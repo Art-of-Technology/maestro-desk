@@ -22,7 +22,10 @@ import os
 import re
 import sys
 import threading
+import time
 import unicodedata
+from collections import OrderedDict
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
@@ -171,11 +174,79 @@ def safe(source, result, keep=()):
             and links_kept(source, result) and phrases_kept(source, result, keep))
 
 
+def trim_memory():
+    """Hand the memory of an unloaded model back to the system at once
+    (glibc otherwise keeps it, and the next model is added on top)."""
+    try:
+        import ctypes
+        import gc
+        gc.collect()
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
+class ModelPool:
+    """Keeps at most `limit` models in memory, the most recently used ones,
+    and lets go of any that has not been used for `idle` seconds. A model
+    is about 250 MB; the translations are the same whether it was already
+    loaded or not, the first request after a change just waits for the load.
+
+    A model in use is never unloaded. A request holds one model at a time
+    (a pivot through English uses its two models one after the other)."""
+
+    def __init__(self, load, limit=2, idle=900, clock=time.monotonic, freed=lambda: None):
+        self.load, self.limit, self.idle, self.clock, self.freed = load, max(1, limit), idle, clock, freed
+        self.models = OrderedDict()  # key -> [model, users, last used]
+        self.changed = threading.Condition()
+
+    @contextmanager
+    def use(self, key):
+        with self.changed:
+            while key not in self.models and len(self.models) >= self.limit and not self._drop_one():
+                self.changed.wait()
+            if key not in self.models:
+                self.models[key] = [self.load(key), 0, self.clock()]
+            entry = self.models[key]
+            entry[1] += 1
+            self.models.move_to_end(key)
+        try:
+            yield entry[0]
+        finally:
+            with self.changed:
+                entry[1] -= 1
+                entry[2] = self.clock()
+                self.changed.notify_all()
+
+    def _drop_one(self):
+        for key, entry in self.models.items():  # least recently used first
+            if entry[1] == 0:
+                del self.models[key]
+                del entry[0]   # the model itself, before the next one is loaded
+                self.freed()
+                return True
+        return False
+
+    def drop_idle(self):
+        """Unload models nobody has used for a while. Returns how many."""
+        if not self.idle:
+            return 0
+        with self.changed:
+            old = [key for key, entry in self.models.items() if entry[1] == 0 and self.clock() - entry[2] >= self.idle]
+            for key in old:
+                del self.models[key]
+            if old:
+                self.freed()
+                self.changed.notify_all()
+            return len(old)
+
+    def loaded(self):
+        with self.changed:
+            return list(self.models)
+
+
 class Engine:
     def __init__(self):
-        import ctranslate2
-        import sentencepiece
-
         self.pairs = {}
         self.terms = load_terms(os.environ.get("TERMS_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "terms.json")))
         threads = int(os.environ.get("TRANSLATE_THREADS", "0"))
@@ -184,11 +255,20 @@ class Engine:
             if "-" not in name or not os.path.isfile(os.path.join(path, "model.bin")):
                 continue
             source, target = name.split("-", 1)
-            self.pairs[(source, target)] = (
-                ctranslate2.Translator(path, device="cpu", compute_type="int8", inter_threads=2, intra_threads=threads),
-                sentencepiece.SentencePieceProcessor(model_file=os.path.join(path, "source.spm")),
-                sentencepiece.SentencePieceProcessor(model_file=os.path.join(path, "target.spm")),
+            self.pairs[(source, target)] = path
+
+        def load(pair):
+            import ctranslate2
+            import sentencepiece
+            folder = self.pairs[pair]
+            return (
+                ctranslate2.Translator(folder, device="cpu", compute_type="int8", inter_threads=1, intra_threads=threads),
+                sentencepiece.SentencePieceProcessor(model_file=os.path.join(folder, "source.spm")),
+                sentencepiece.SentencePieceProcessor(model_file=os.path.join(folder, "target.spm")),
             )
+
+        self.pool = ModelPool(load, limit=int(os.environ.get("TRANSLATE_MAX_MODELS", "2")),
+                              idle=int(os.environ.get("TRANSLATE_IDLE_SECONDS", "900")), freed=trim_memory)
 
     def languages(self):
         codes = sorted({code for pair in self.pairs for code in pair})
@@ -202,16 +282,16 @@ class Engine:
         return None
 
     def raw(self, pair, sentences):
-        translator, encode, decode = self.pairs[pair]
         rules = self.terms.get(pair, [])
-        tokens = [encode.encode(apply_terms(rules, s), out_type=str) + ["</s>"] for s in sentences]
-        if any(len(sentence) > MAX_INPUT_TOKENS for sentence in tokens):
-            raise ValueError("input exceeds the model's token limit")
-        results = translator.translate_batch(tokens, beam_size=4, max_input_length=MAX_INPUT_TOKENS,
-                                             max_decoding_length=MAX_OUTPUT_TOKENS, repetition_penalty=1.1, max_batch_size=32)
-        if any(len(r.hypotheses[0]) >= MAX_OUTPUT_TOKENS for r in results):
-            raise ValueError("output reached the model's token limit")
-        return [decode.decode(r.hypotheses[0]) for r in results]
+        with self.pool.use(pair) as (translator, encode, decode):
+            tokens = [encode.encode(apply_terms(rules, s), out_type=str) + ["</s>"] for s in sentences]
+            if any(len(sentence) > MAX_INPUT_TOKENS for sentence in tokens):
+                raise ValueError("input exceeds the model's token limit")
+            results = translator.translate_batch(tokens, beam_size=4, max_input_length=MAX_INPUT_TOKENS,
+                                                 max_decoding_length=MAX_OUTPUT_TOKENS, repetition_penalty=1.1, max_batch_size=32)
+            if any(len(r.hypotheses[0]) >= MAX_OUTPUT_TOKENS for r in results):
+                raise ValueError("output reached the model's token limit")
+            return [decode.decode(r.hypotheses[0]) for r in results]
 
     def step(self, pair, texts, keep=()):
         """Translate texts one direction. Every sentence of every text goes to
@@ -278,6 +358,10 @@ def load():
     global ENGINE
     ENGINE = Engine()
     READY.set()
+    while True:  # let go of models nobody has used for a while
+        time.sleep(30)
+        ENGINE.pool.drop_idle()
+        trim_memory()  # also the working memory of finished translations
 
 
 class Handler(BaseHTTPRequestHandler):
