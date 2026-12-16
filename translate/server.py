@@ -175,16 +175,24 @@ def safe(source, result, keep=()):
             and links_kept(source, result) and phrases_kept(source, result, keep))
 
 
+TRIM_UNAVAILABLE = False
+
+
 def trim_memory():
     """Hand the memory of an unloaded model back to the system at once
     (glibc otherwise keeps it, and the next model is added on top)."""
+    global TRIM_UNAVAILABLE
+    import ctypes
+    import gc
+
+    gc.collect()
+    if TRIM_UNAVAILABLE:
+        return
     try:
-        import ctypes
-        import gc
-        gc.collect()
         ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except Exception:
-        pass
+    except (OSError, AttributeError) as error:  # not glibc: said once, then skipped
+        TRIM_UNAVAILABLE = True
+        print("memory trimming unavailable:", type(error).__name__, flush=True)
 
 
 class Busy(Exception):
@@ -317,6 +325,9 @@ class Engine:
                 tokens = encode.encode("OK", out_type=str) + ["</s>"]
                 if not decode.decode(translator.translate_batch([tokens], max_decoding_length=16)[0].hypotheses[0]).strip():
                     raise RuntimeError("model %s-%s gave no output" % pair)
+            # "with" keeps these names bound: drop them, so the model can be
+            # freed before the next one is loaded.
+            del translator, encode, decode
 
     def languages(self):
         codes = sorted({code for pair in self.pairs for code in pair})
