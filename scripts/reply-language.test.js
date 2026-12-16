@@ -266,10 +266,23 @@ test('a translated reply is checked by the agent before sending, and plain sends
   requests.length=0;
   await previews[0].hooks.translateBack('Texto traducido','Spanish');
   expect(requests[0].targetLanguage).toBe('English'); expect(requests[0].sourceLanguage).toBe('Spanish');
-  // Improve with AI asks for the provider on purpose.
+  // Improve with AI asks for the provider on purpose, and only translates:
+  // the languages are not detected again.
   requests.length=0;
   expect((await previews[0].hooks.improve()).translatedTo).toBe('Spanish');
-  expect(requests.find(r => r.action==='translate').engine).toBe('ai');
+  expect(requests.map(r => r.action)).toEqual(['translate']);
+  expect(requests[0].engine).toBe('ai'); expect(requests[0].targetLanguage).toBe('Spanish');
+  // A message longer than the language sample states no source, so the server reads all of it.
+  requests.length=0;
+  await tx.translateText('Hola. '.repeat(120),'English',request,{source:'Spanish'});
+  expect(requests[0].sourceLanguage).toBe('Spanish');
+  const long={ _uuid:'m-long', r:'customer', t:'Hello there. '.repeat(60)+'Necesito ayuda.' };
+  const ticket=fixture(); ticket.msgs=[long]; ticket.translateThread=true; tickets.length=0; tickets.push(ticket);
+  answer='Spanish'; requests.length=0;
+  await tx.detectAndTranslateThread(ticket.id);
+  const threadRequest=requests.find(r => r.action==='translate');
+  expect(threadRequest.targetLanguage).toBe('English'); expect(threadRequest.sourceLanguage).toBeUndefined(); tickets.length=0; tickets.push(t);
+  answer='English';
   // Back to draft: nothing to send.
   previewAnswer = () => null;
   expect(await tx.prepareAndConfirmCustomerReply(t,'Hello',null)).toBeNull();

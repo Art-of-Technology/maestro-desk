@@ -38,7 +38,7 @@ export async function translateText(text, targetLang, request = callClaude, opti
     const { text: translation, error, data } = await request({
       system: `You are a translator. Translate the following text into ${targetLang || 'English'}. Preserve paragraphs, line breaks, lists and existing formatting. Output ONLY the translated text — no labels, no preamble, no quotes. If the text is already in the target language, return it unchanged.`,
       messages: [{ role: 'user', content: text }],
-      maxTokens: 1000,
+      maxTokens: options.maxTokens || 1000,
       action: 'translate',
       ...translationFields(targetLang || 'English', options),
     });
@@ -77,12 +77,16 @@ async function translateMessageContent(ticket, message, index, target) {
     if (response.cacheWarning) message.translationCacheWarning = true;
     return response;
   };
+  // The detected language is stated only when the sample covers the whole
+  // message and it differs from the target. Otherwise the server reads each
+  // part itself, so a long or mixed-language message is still translated.
+  const how = { source: language && language.toLowerCase() !== target.toLowerCase() && String(message.t).length <= 600 ? language : undefined };
   // Detection samples 600 characters; longer/mixed messages still translate.
   const result = language?.toLowerCase() === target.toLowerCase() && (message.translatedTo || String(message.t).length <= 600)
     ? { translation: message.t, translationHtml: message.html || null }
     : message.html
-    ? await translateFormatted(message.html, target, cachedRequest, { source: language })
-    : await translateText(message.t, target, cachedRequest, { source: language });
+    ? await translateFormatted(message.html, target, cachedRequest)
+    : await translateText(message.t, target, cachedRequest, how);
   if (result.error) throw new Error(result.error);
   if (source !== messageTranslationSource(message) || scope !== translationScope()) return;
   message.translation = result.translation;
@@ -90,6 +94,7 @@ async function translateMessageContent(ticket, message, index, target) {
   message.translatedFor = target;
   message.translationSource = source;
   message.translationScope = scope;
+  message.translationFlagged = !!result.flagged;
 }
 
 // Kept for existing action callers; both controls now select a conversation view.
@@ -334,10 +339,16 @@ export async function prepareCustomerReply(t, text, html, request = callClaude, 
   if (!language) throw new Error('Choose the customer language before sending. Your draft has been kept.');
   const writtenLanguage = await detectLanguage(text, request, true, t._uuid);
   if (writtenLanguage === language) return { translation: text, translationHtml: html, translatedTo: null, replyLanguage: writtenLanguage };
-  const how = { source: writtenLanguage, engine: options.engine };
-  const result = html ? await translateFormatted(html, language, request, how) : await translateText(text, language, request, how);
+  const result = await translateReply(text, html, language, writtenLanguage, request, options.engine);
   if (result.error || !result.translation?.trim()) throw new Error(`Could not translate the reply. Your draft has been kept. ${result.error || 'Try again before sending.'}`);
   return { ...result, translatedTo: language, replyLanguage: language, writtenLanguage };
+}
+
+// A formatted reply is sent as separate pieces of text, which can be in
+// different languages (a pasted quote), so no source is stated for those.
+async function translateReply(text, html, language, writtenLanguage, request, engine) {
+  return html ? translateFormatted(html, language, request, { engine })
+    : translateText(text, language, request, { source: String(text).length <= 600 ? writtenLanguage : undefined, engine });
 }
 
 /**
@@ -352,8 +363,15 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
   const writtenLanguage = result.writtenLanguage || AGENT_PREFERRED_LANG;
   return confirmTranslatedReply(result, {
     writtenLanguage,
-    improve: () => prepareCustomerReply(t, text, html, callClaude, { engine: 'ai' }),
-    translateBack: (translated, from) => translateText(translated, writtenLanguage, callClaude, { source: from }),
+    // The same text into the same language, by the AI provider: nothing is
+    // detected again, so the language cannot change under the agent.
+    improve: async () => {
+      const better = await translateReply(text, html, result.translatedTo, result.writtenLanguage, callClaude, 'ai');
+      if (better.error || !better.translation?.trim()) throw new Error(better.error || 'Could not improve the translation.');
+      return { ...better, translatedTo: result.translatedTo, replyLanguage: result.replyLanguage, writtenLanguage: result.writtenLanguage };
+    },
+    translateBack: (translated, from) => translateText(translated, writtenLanguage, callClaude,
+      { source: translated.length <= 600 ? from : undefined, maxTokens: 2048 }),
   });
 }
 
@@ -447,6 +465,7 @@ async function runTranslator() {
   if (res.translation) {
     result.style.color = 'var(--ink)';
     result.textContent = res.translation;
+    if (status && res.flagged) status.textContent = 'Check amounts, names and links against the original.';
   } else {
     result.style.color = 'var(--red)';
     result.textContent = res.error || 'Could not translate.';

@@ -37,7 +37,7 @@ export default async page => {
         else {
           let text='Su cuenta está lista.';
           try { const nodes=JSON.parse(body.messages[0].content); if(Array.isArray(nodes)) text=JSON.stringify(nodes.map(()=>'Su cuenta está lista.')); } catch {}
-          json={text};
+          json={text,model:'built-in-translate'};
         }
       } else if(path.includes('/drafts/')) {
         const tab=path.split('/').at(-1);
@@ -106,6 +106,9 @@ export default async page => {
       check(requests.length===0&&closes===0,'Preview opens before anything is sent or closed');
       check((await p.locator('.reply-preview-text').first().innerText()).includes('Su cuenta está lista.'),'Preview shows the translated reply');
       check(await p.locator('#closure-reason').count()===1,'The closure window is still there behind the preview');
+      check(await p.evaluate(async()=>(await import('/js/ai/reply-preview.js')).previewText({translation:'x',translationHtml:'<p>Hola Maria,</p><p>Su cuenta<br>está lista.</p><ul><li>Uno</li><li>Dos</li></ul>'}))==='Hola Maria,\n\nSu cuenta\nestá lista.\n\nUno\n\nDos','Paragraphs and line breaks of a formatted reply are kept in the preview');
+      await p.keyboard.press('/');
+      check(await p.evaluate(()=>document.querySelector('#reply-preview').contains(document.activeElement)),'App shortcuts do not take focus out of the preview');
       check(await p.evaluate(()=>document.querySelector('#reply-preview').contains(document.activeElement)),'Focus moves into the preview');
       const box=await previewSend.boundingBox(), view=p.viewportSize();
       check(box.x>=0&&box.x+box.width<=view.width&&box.y+box.height<=view.height,'Send is on screen at '+view.width);

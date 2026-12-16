@@ -105,6 +105,9 @@ export function messageTranslationRequest(messageKey, scope = translationScope()
       const result = await callClaude(body);
       assertScope();
       validate(result.text);
+      // A translation that failed a safety check is shown with its warning
+      // and never saved, so a later attempt can replace it.
+      if (result.data?.flagged) return { text: result.text, data: { flagged: true, model: result.data.model } };
       const cached = { text: result.text, cacheWarning: storageUnavailable };
       try { await write(key, result.text); } catch { cached.cacheWarning = true; }
       assertScope();
