@@ -5,16 +5,22 @@ No third party is called: text sent here never leaves this container.
 
   GET  /health     -> {"ok": true}
   GET  /languages  -> [{"code": "en", "targets": ["es", "fi"]}, ...]
-  POST /translate  {"q": ["..."], "source": "es", "target": "en"}
+  POST /translate  {"q": ["..."], "source": "es", "target": "en", "keep": ["Brand"]}
                    -> {"translatedText": ["..."], "flagged": [false]}
 
-"flagged" marks a text whose translation failed a safety check (a number went
-missing, or the length is far off) even after a second attempt. The caller
-shows a warning for those.
+"flagged" marks a text whose translation failed a safety check even after a
+second attempt: a number, a link, an email address or a "keep" phrase (a brand
+name) went missing, or the length is far off. The caller warns the reader, or
+does not use the text.
+
+TRANSLATE_API_KEY is required (callers send it as a Bearer token). Set
+TRANSLATE_ALLOW_NO_KEY=1 to run without one on a developer machine.
 """
+import hmac
 import json
 import os
 import re
+import sys
 import threading
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,10 +30,17 @@ API_KEY = os.environ.get("TRANSLATE_API_KEY", "")
 MAX_ITEMS = 80
 MAX_CHARS = 40000
 MAX_SENTENCE_CHARS = 1500
+MAX_KEEP = 20
+# Translation is CPU work. A few requests run at once, a few more wait, and
+# the rest are refused at once so the caller can fall back instead of queueing.
+RUNNING = threading.BoundedSemaphore(int(os.environ.get("TRANSLATE_CONCURRENCY", "2")))
+WAITING = threading.BoundedSemaphore(int(os.environ.get("TRANSLATE_QUEUE", "8")))
+WAIT_SECONDS = 10
 PIVOT = "en"
 
 SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=\S)")
 NUMBER = re.compile(r"\d+(?:[.,\s]\d+)*")
+LINK = re.compile(r"https?://[^\s<>\"']+|www\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 NAME = re.compile(r"(?<=[^\s.!?…¿¡]\s)[A-ZÀ-ÖØ-Þ][\w'’-]{2,}")
 
 
@@ -103,8 +116,33 @@ def names_kept(source, result):
     return all(plain(name) in flat for name in NAME.findall(source))
 
 
-def safe(source, result):
-    return numbers_kept(source, result) and length_ok(source, result)
+def links_kept(source, result):
+    """Web and email addresses must come back exactly as written."""
+    return all(link.rstrip(".,;:!?)") in result for link in LINK.findall(source))
+
+
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def repair(source, result):
+    """The models have no "@": an address comes back as "name ⁇ example.com".
+    Put each address from the source back as it was written."""
+    for address in EMAIL.findall(source):
+        local, domain = address.split("@", 1)
+        broken = re.compile(re.escape(local) + r"\s*(?:⁇|\?\?|<unk>)\s*" + re.escape(domain), re.IGNORECASE)
+        result = broken.sub(lambda _: address, result)
+    return result
+
+
+def phrases_kept(source, result, keep):
+    """A "keep" phrase (a brand name) in the source must be in the result."""
+    low_source, low_result = source.lower(), result.lower()
+    return all(phrase.lower() in low_result for phrase in keep if phrase.lower() in low_source)
+
+
+def safe(source, result, keep=()):
+    return (numbers_kept(source, result) and length_ok(source, result)
+            and links_kept(source, result) and phrases_kept(source, result, keep))
 
 
 class Engine:
@@ -144,7 +182,7 @@ class Engine:
         results = translator.translate_batch(tokens, beam_size=4, max_decoding_length=512, repetition_penalty=1.1, max_batch_size=32)
         return [decode.decode(r.hypotheses[0]) for r in results]
 
-    def step(self, pair, texts):
+    def step(self, pair, texts, keep=()):
         """Translate texts one direction. Every sentence of every text goes to
         the model in one batch; lines and blank lines are put back as they were."""
         plan, flat = [], []
@@ -156,16 +194,16 @@ class Engine:
                 lines.append((line, core, len(flat), len(sentences)))
                 flat.extend(sentences)
             plan.append(lines)
-        done = self.raw(pair, flat) if flat else []
+        done = [repair(s, r) for s, r in zip(flat, self.raw(pair, flat))] if flat else []
         # Second attempt for a line that failed a check: the whole line at once,
         # where the model has more context.
         retry = []
         for lines in plan:
             for line, core, start, count in lines:
                 pairs = list(zip(flat[start:start + count], done[start:start + count]))
-                if count and len(core) <= MAX_SENTENCE_CHARS and not all(safe(s, r) and names_kept(s, r) for s, r in pairs):
+                if count and len(core) <= MAX_SENTENCE_CHARS and not all(safe(s, r, keep) and names_kept(s, r) for s, r in pairs):
                     retry.append(core)
-        whole = dict(zip(retry, self.raw(pair, retry))) if retry else {}
+        whole = {s: repair(s, r) for s, r in zip(retry, self.raw(pair, retry))} if retry else {}
         out, flags = [], []
         for lines in plan:
             result, flagged = [], False
@@ -176,9 +214,9 @@ class Engine:
                 sentences, translated = flat[start:start + count], done[start:start + count]
                 joined = " ".join(translated)
                 second = whole.get(core)
-                if second is not None and safe(core, second) and (names_kept(core, second) or not names_kept(core, joined)):
+                if second is not None and safe(core, second, keep) and (names_kept(core, second) or not names_kept(core, joined)):
                     joined = second
-                elif not all(safe(s, r) for s, r in zip(sentences, translated)):
+                elif not all(safe(s, r, keep) for s, r in zip(sentences, translated)):
                     flagged = True
                 lead = line[: len(line) - len(line.lstrip())]
                 result.append(lead + joined + line[len(line.rstrip()):])
@@ -186,13 +224,13 @@ class Engine:
             flags.append(flagged)
         return out, flags
 
-    def translate(self, texts, source, target):
+    def translate(self, texts, source, target, keep=()):
         route = self.route(source, target)
         if not route:
             raise LookupError("unsupported language pair")
         flags = [False] * len(texts)
         for pair in route:
-            texts, step_flags = self.step(pair, texts)
+            texts, step_flags = self.step(pair, texts, keep)
             flags = [a or b for a, b in zip(flags, step_flags)]
         return texts, flags
 
@@ -223,7 +261,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def allowed(self):
-        return not API_KEY or self.headers.get("Authorization") == "Bearer " + API_KEY
+        if not API_KEY:
+            return True
+        given = (self.headers.get("Authorization") or "").encode("utf-8")
+        return hmac.compare_digest(given, ("Bearer " + API_KEY).encode("utf-8"))
 
     def do_GET(self):
         if self.path == "/health":
@@ -249,25 +290,42 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(413, {"error": "Request too large"})
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             texts, source, target = body.get("q"), body.get("source"), body.get("target")
+            keep = body.get("keep") or []
             if (not isinstance(texts, list) or not texts or len(texts) > MAX_ITEMS
                     or not all(isinstance(t, str) for t in texts)
                     or sum(len(t) for t in texts) > MAX_CHARS
-                    or not isinstance(source, str) or not isinstance(target, str)):
+                    or not isinstance(source, str) or not isinstance(target, str)
+                    or not isinstance(keep, list) or len(keep) > MAX_KEEP
+                    or not all(isinstance(k, str) and 2 <= len(k.strip()) <= 100 for k in keep)):
                 return self.reply(400, {"error": "Invalid request"})
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, AttributeError):
             return self.reply(400, {"error": "Invalid request"})
+        if source == target:
+            return self.reply(200, {"translatedText": texts, "flagged": [False] * len(texts)})
+        if not ENGINE.route(source, target):
+            return self.reply(422, {"error": "Unsupported language pair"})
+        if not WAITING.acquire(blocking=False):
+            return self.reply(503, {"error": "Busy"})
         try:
-            if source == target:
-                return self.reply(200, {"translatedText": texts, "flagged": [False] * len(texts)})
-            translated, flagged = ENGINE.translate(texts, source, target)
+            running = RUNNING.acquire(timeout=WAIT_SECONDS)
+        finally:
+            WAITING.release()
+        if not running:
+            return self.reply(503, {"error": "Busy"})
+        try:
+            translated, flagged = ENGINE.translate(texts, source, target, [k.strip() for k in keep])
             self.reply(200, {"translatedText": translated, "flagged": flagged})
         except LookupError:
             self.reply(422, {"error": "Unsupported language pair"})
         except Exception as error:  # the text itself is never logged
             print("translate failed:", type(error).__name__, flush=True)
             self.reply(500, {"error": "Translation failed"})
+        finally:
+            RUNNING.release()
 
 
 if __name__ == "__main__":
+    if not API_KEY and os.environ.get("TRANSLATE_ALLOW_NO_KEY") != "1":
+        sys.exit("TRANSLATE_API_KEY is not set. Set it, or TRANSLATE_ALLOW_NO_KEY=1 on a developer machine.")
     threading.Thread(target=load, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "5000"))), Handler).serve_forever()

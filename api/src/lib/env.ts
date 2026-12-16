@@ -195,6 +195,11 @@ const isProductionDeploy =
   process.env.VERCEL_ENV === 'production' ||
   (!process.env.VERCEL && process.env.NODE_ENV === 'production');
 if (isProductionDeploy) {
+  // The translation service is reachable by anything on its network; the key
+  // is what limits it to this API.
+  if (env.TRANSLATE_URL && !env.TRANSLATE_API_KEY) {
+    throw new Error('TRANSLATE_API_KEY must be set when TRANSLATE_URL is set in production.');
+  }
   const localhostVars = (['BETTER_AUTH_URL', 'APP_BASE_URL'] as const)
     .filter((k) => env[k].startsWith('http://localhost'));
   if (localhostVars.length > 0) {

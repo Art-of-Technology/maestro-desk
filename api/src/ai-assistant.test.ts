@@ -200,7 +200,10 @@ dbTests('authenticated AI assistant', () => {
       const plain = await translate({ targetLanguage: 'English', sourceLanguage: 'Spanish' });
       expect(plain.status).toBe(200);
       expect(await plain.json()).toEqual({ text: 'EN Hola, necesito ayuda con mi retiro.', model: 'built-in-translate', cost_micro: 0, flagged: false });
-      expect(built.mock.calls[0]).toEqual([['Hola, necesito ayuda con mi retiro.'], 'English', 'Spanish']);
+      expect(built.mock.calls[0].slice(0, 3)).toEqual([['Hola, necesito ayuda con mi retiro.'], 'English', 'Spanish']);
+      // The brand name is passed along as a phrase that must survive.
+      const [{ name }] = await sql`select name from workspaces where id = ${workspaceId}`;
+      expect(built.mock.calls[0][3]).toEqual([name]);
       // Formatted messages arrive as a JSON array of text pieces and go back the same way.
       built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'EN ' + t), flagged: true }));
       const array = await translate({ targetLanguage: 'English', translateFormat: 'array' }, JSON.stringify(['Hola', ' mundo ']));

@@ -16,21 +16,24 @@ const LANGUAGE_CODES: Partial<Record<SupportedLanguage, string>> = {
   Hindi: 'hi', Japanese: 'ja', 'Mandarin Chinese': 'zh', Korean: 'ko', Thai: 'th', Vietnamese: 'vi', Indonesian: 'id',
 };
 
-const LANGUAGES_TTL_MS = 10 * 60 * 1000, LANGUAGES_RETRY_MS = 30 * 1000, TIMEOUT_MS = 20000;
+// The language list is a tiny lookup: a service that does not answer it at
+// once is treated as down, so callers fall back without waiting.
+const LANGUAGES_TTL_MS = 10 * 60 * 1000, LANGUAGES_RETRY_MS = 30 * 1000, TIMEOUT_MS = 20000, LANGUAGES_TIMEOUT_MS = 2000;
 const MAX_TEXTS = 80, MAX_CHARS = 40000;
 let loaded: { at: number; ttl: number; pairs: Set<string> } | null = null;
+let loading: Promise<Set<string>> | null = null;
 
 const isLanguage = (value: unknown): value is SupportedLanguage =>
   typeof value === 'string' && (SUPPORTED_LANGUAGES as readonly string[]).includes(value);
 
-async function call(path: string, body?: unknown) {
+async function call(path: string, body?: unknown, timeout = TIMEOUT_MS) {
   const response = await fetch(env.TRANSLATE_URL + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(env.TRANSLATE_API_KEY ? { Authorization: `Bearer ${env.TRANSLATE_API_KEY}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: 'error',
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error(`Translation service answered ${response.status}`);
   return response.json() as Promise<unknown>;
@@ -40,10 +43,16 @@ async function call(path: string, body?: unknown) {
 async function loadedPairs() {
   if (!env.TRANSLATE_URL) return new Set<string>();
   if (loaded && Date.now() - loaded.at < loaded.ttl) return loaded.pairs;
+  // One lookup at a time: everyone arriving meanwhile shares its answer.
+  loading ||= fetchPairs().finally(() => { loading = null; });
+  return loading;
+}
+
+async function fetchPairs() {
   const pairs = new Set<string>();
   let ttl = LANGUAGES_TTL_MS;
   try {
-    const list = await call('/languages');
+    const list = await call('/languages', undefined, LANGUAGES_TIMEOUT_MS);
     if (!Array.isArray(list)) throw new Error('Unexpected language list');
     for (const item of list) {
       if (typeof item?.code !== 'string' || !Array.isArray(item.targets)) continue;
@@ -62,7 +71,7 @@ export type BuiltinTranslation = { texts: string[]; flagged: boolean };
 
 export const builtinTranslate = {
   /** Test hook: forget the cached language list. */
-  reset() { loaded = null; },
+  reset() { loaded = null; loading = null; },
 
   /** Language names the service can translate between, for the status endpoint. */
   async languages(): Promise<SupportedLanguage[]> {
@@ -78,20 +87,20 @@ export const builtinTranslate = {
    * means "use the AI provider instead"; it never throws.
    * `flagged` is true when a safety check failed in the service (for example
    * a number missing from the result) and the reader should be warned.
+   * `keep` lists phrases that must survive as written (the brand name).
    */
-  async translate(texts: string[], target: string, source?: string): Promise<BuiltinTranslation | null> {
+  async translate(texts: string[], target: string, source?: string, keep: string[] = []): Promise<BuiltinTranslation | null> {
     try {
       if (!env.TRANSLATE_URL || !isLanguage(target)) return null;
       if (!texts.length || texts.length > MAX_TEXTS || texts.reduce((n, t) => n + t.length, 0) > MAX_CHARS) return null;
       // The caller's stated source wins. Otherwise each text is read on its own
       // (an email subject and a saved footer can be in different languages);
-      // a text too short to judge takes the language of the batch as a whole.
-      const overall = isLanguage(source) ? source : detectLanguageLocal(texts.join('\n'));
-      const sources = texts.map(text => {
-        if (isLanguage(source)) return source;
-        const own = detectLanguageLocal(text);
-        return isLanguage(own) ? own : overall;
-      });
+      // a text too short to judge takes the language of the others only when
+      // they all agree. A mixed batch with an unreadable text is not guessed.
+      const own = texts.map(text => isLanguage(source) ? source : detectLanguageLocal(text));
+      const known = new Set(own.filter(isLanguage));
+      const overall = known.size === 1 ? [...known][0] : texts.length === 1 ? own[0] : null;
+      const sources = own.map(language => isLanguage(language) ? language : overall);
       if (!sources.every(isLanguage)) return null;
       const targetCode = LANGUAGE_CODES[target];
       const pairs = await loadedPairs();
@@ -102,7 +111,8 @@ export const builtinTranslate = {
         const sourceCode = LANGUAGE_CODES[from];
         if (!sourceCode || !targetCode || !pairs.has(`${sourceCode}>${targetCode}`)) return null;
         const indexes = sources.flatMap((language, i) => language === from ? [i] : []);
-        const answer = await call('/translate', { q: indexes.map(i => texts[i]), source: sourceCode, target: targetCode }) as
+        const kept = [...new Set(keep.map(k => k.trim()).filter(k => k.length >= 2 && k.length <= 100))].slice(0, 20);
+        const answer = await call('/translate', { q: indexes.map(i => texts[i]), source: sourceCode, target: targetCode, keep: kept }) as
           { translatedText?: unknown; flagged?: unknown };
         const got = answer?.translatedText;
         if (!Array.isArray(got) || got.length !== indexes.length

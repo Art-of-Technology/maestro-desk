@@ -161,7 +161,7 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
   const userId = c.get('userId');
   const sql = getDb();
   const privacy = input.ticketId ? await ticketPrivacy(workspaceId, [input.ticketId]) : [];
-  const [privacyState] = await sql`select privacy_generation::text as generation, ai_player_enrichment from workspaces where id=${workspaceId}`;
+  const [privacyState] = await sql`select privacy_generation::text as generation, ai_player_enrichment, name from workspaces where id=${workspaceId}`;
   if (!privacyState) return c.json({ error: 'Workspace not found.' }, 404);
   const query = input.messages.filter((m) => m.role === 'user').at(-1)?.content || '';
   const historical = input.action === 'similar_reply';
@@ -206,7 +206,10 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
         texts = Array.isArray(parsed) && parsed.length && parsed.every(item => typeof item === 'string') ? parsed as string[] : null;
       } catch { texts = null; }
     }
-    const built = texts ? await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage) : null;
+    // The same checks as the provider path, before any text leaves the API.
+    await requireAvailableWorkspace(workspaceId, accessGeneration);
+    await requireTicketPrivacy(workspaceId, privacy);
+    const built = texts ? await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage, [String(privacyState.name || '')]) : null;
     if (built) {
       await requireAvailableWorkspace(workspaceId, accessGeneration);
       await requireTicketPrivacy(workspaceId, privacy);

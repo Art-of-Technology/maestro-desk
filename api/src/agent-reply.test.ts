@@ -449,6 +449,14 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
       const rows=await sql`select model, cost_usd_micro::int as cost from ai_usage_log where workspace_id=${ctx.wsId} and created_at > now() - interval '1 minute' and model='built-in-translate'`;
       expect(rows.length).toBeGreaterThan(0); expect(rows.every(r => r.cost===0)).toBe(true);
       expect(Number((await sql`select ai_credits_micro from workspaces where id=${ctx.wsId}`)[0].ai_credits_micro)).toBe(0);
+      // A result that failed a safety check is never emailed: the provider is asked
+      // instead, and with no credit the reply is held back rather than sent wrong.
+      built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'BAD '+t), flagged: true }));
+      const other=await seedTicket(`AR-${RUN}-language-flagged`,{email:`language-flagged-${RUN}@acme.test`});
+      const held=await as(`/api/v1/tickets/${other}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Su cuenta está lista.',reply_language:'Spanish'})});
+      expect(held.status).toBe(502);
+      expect((await sql`select count(*)::int as n from ticket_messages where ticket_id=${other}`)[0].n).toBe(0);
+      expect((await sql`select subject from tickets where id=${other}`)[0].subject).toBe('Need help');
     } finally { provider.mockRestore(); built.mockRestore(); }
   });
 

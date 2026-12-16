@@ -53,6 +53,36 @@ class Checks(unittest.TestCase):
         self.assertTrue(server.names_kept("Thank you. Maria will call", "x"))  # sentence start: not judged
 
 
+class LinksAndPhrases(unittest.TestCase):
+    def test_links_and_addresses_must_survive_exactly(self):
+        source = "Write to support@example.com or visit https://example.com/help."
+        self.assertTrue(server.safe(source, "Escriba a support@example.com o visite https://example.com/help."))
+        self.assertFalse(server.safe(source, "Escriba a soporte@example.com o visite https://example.com/help."))
+        self.assertFalse(server.safe(source, "Escriba a support@example.com o visite https://example.com/ayuda."))
+
+    def test_an_email_address_the_model_broke_is_put_back(self):
+        source = "Write to Support.Team@example.com today."
+        self.assertEqual(server.repair(source, "Escribe a support.team ⁇ example.com hoy."), "Escribe a Support.Team@example.com hoy.")
+        self.assertEqual(server.repair(source, "Sin dirección."), "Sin dirección.")
+        engine = FakeEngine(lambda s: s.replace("@", " ⁇ "), pairs=(("en", "es"),))
+        out, flags = engine.translate([source], "en", "es")
+        self.assertEqual((out, flags), ([source], [False]))
+
+    def test_keep_phrases(self):
+        keep = ["Space Casino"]
+        self.assertTrue(server.safe("The Space Casino Support Team", "El equipo de soporte de Space Casino", keep))
+        self.assertTrue(server.safe("Space Casino", "Space Casinolla", keep))
+        self.assertFalse(server.safe("The Space Casino Support Team", "El equipo de soporte de Casino Espacial", keep))
+        self.assertTrue(server.safe("The Support Team", "El equipo de soporte", keep))
+
+    def test_a_lost_brand_name_is_flagged(self):
+        engine = FakeEngine(lambda s: "Equipo de Casino Espacial", pairs=(("en", "es"),))
+        _, flags = engine.translate(["Space Casino Support Team"], "en", "es", ["Space Casino"])
+        self.assertEqual(flags, [True])
+        _, flags = engine.translate(["Space Casino Support Team"], "en", "es")
+        self.assertEqual(flags, [False])
+
+
 class Terms(unittest.TestCase):
     def setUp(self):
         self.terms = server.load_terms(os.path.join(os.path.dirname(os.path.abspath(__file__)), "terms.json"))
@@ -63,6 +93,9 @@ class Terms(unittest.TestCase):
         self.assertEqual(server.apply_terms(rules, "Retiros pendientes"), "Retiros de dinero pendientes")
         self.assertEqual(server.apply_terms(rules, "Mi retiro de fondos"), "Mi retiro de fondos")
         self.assertEqual(server.apply_terms(rules, "Quiero retirar"), "Quiero retirar")
+        # "me retiro" is the verb (I am leaving), not a withdrawal of money.
+        self.assertEqual(server.apply_terms(rules, "Me retiro del casino, cierren mi cuenta."), "Me retiro del casino, cierren mi cuenta.")
+        self.assertEqual(server.apply_terms(rules, "Yo retiro mi queja"), "Yo retiro mi queja")
 
     def test_english_to_finnish(self):
         rules = self.terms[("en", "fi")]

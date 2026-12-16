@@ -58,6 +58,30 @@ describe('built-in translation client', () => {
     expect(calls.filter(c => c.path === '/translate')).toHaveLength(2);
   });
 
+  it('does not guess the language of a short text in a mixed batch, and passes on phrases to keep', async () => {
+    // Short texts take the language of the rest only when the rest agree.
+    const agreed = await builtinTranslate.translate([english, 'OK'], 'Spanish', undefined, [' Space Casino ', 'x', 'Space Casino']);
+    expect(agreed!.texts).toEqual([`[en>es] ${english}`, '[en>es] OK']);
+    expect(calls.find(c => c.path === '/translate')!.body.keep).toEqual(['Space Casino']);
+    const finnish = 'Olemme käsitelleet pyyntösi ja rahat ovat tililläsi muutaman päivän kuluessa.';
+    expect(await builtinTranslate.translate([english, finnish, 'OK'], 'Spanish')).toBeNull();
+  });
+
+  it('shares one language lookup between simultaneous callers and gives up on it quickly', async () => {
+    const all = await Promise.all([builtinTranslate.languages(), builtinTranslate.languages(), builtinTranslate.translate([english], 'Spanish')]);
+    expect(all[0]).toEqual(['English', 'Spanish', 'Finnish']);
+    expect(calls.filter(c => c.path === '/languages')).toHaveLength(1);
+    // A service that accepts the connection but never answers is treated as down.
+    builtinTranslate.reset();
+    const stalled = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => {}) });
+    try {
+      env.TRANSLATE_URL = `http://127.0.0.1:${stalled.port}`;
+      const begun = Date.now();
+      expect(await builtinTranslate.translate([english], 'Spanish')).toBeNull();
+      expect(Date.now() - begun).toBeLessThan(4000);
+    } finally { stalled.stop(true); }
+  });
+
   it('passes on a safety flag from the service', async () => {
     translate = body => Response.json({ translatedText: body.q.map(() => 'x'), flagged: [true] });
     expect(await builtinTranslate.translate([english], 'Spanish', 'English')).toEqual({ texts: ['x'], flagged: true });

@@ -46,8 +46,12 @@ export function emailTranslator(workspaceId: string, userId: string, language: s
     // Our own service first: no credit needed, so a reply is not held up by
     // billing. The provider below covers languages it has not loaded.
     const begun = Date.now();
-    const built = await builtinTranslate.translate(texts, target);
-    if (built) {
+    const [workspace] = await sql`select name from workspaces where id=${workspaceId}`;
+    const built = await builtinTranslate.translate(texts, target, undefined, [String(workspace?.name || '')]);
+    // Nobody previews the subject, header, signature or footer, so a result
+    // that failed a safety check (a lost number, link or brand name) is not
+    // used: the provider below translates it instead.
+    if (built && !built.flagged) {
       await sql`insert into ai_usage_log(workspace_id,user_id,action,model,duration_ms)
         values (${workspaceId},${userId},'translate',${BUILT_IN_TRANSLATE_MODEL},${Date.now()-begun})`;
       return built.texts;
