@@ -9,8 +9,8 @@ No third party is called: text sent here never leaves this container.
                    -> {"translatedText": ["..."], "flagged": [false]}
 
 "flagged" marks a text whose translation failed a safety check even after a
-second attempt: a number, a link, an email address or a "keep" phrase (a brand
-name) went missing, or the length is far off. The caller warns the reader, or
+second attempt: a number was lost or added, a link, an email address, a name
+or a "keep" phrase (a brand name) went missing, or the length is far off. The caller warns the reader, or
 does not use the text.
 
 TRANSLATE_API_KEY is required (callers send it as a Bearer token). Set
@@ -29,7 +29,10 @@ MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 API_KEY = os.environ.get("TRANSLATE_API_KEY", "")
 MAX_ITEMS = 80
 MAX_CHARS = 40000
-MAX_SENTENCE_CHARS = 1500
+MAX_SENTENCE_CHARS = 600
+# Model limits, in tokens. Anything that reaches them is refused, never cut.
+MAX_INPUT_TOKENS = 1024
+MAX_OUTPUT_TOKENS = 512
 MAX_KEEP = 20
 # Translation is CPU work. A few requests run at once, a few more wait, and
 # the rest are refused at once so the caller can fall back instead of queueing.
@@ -94,13 +97,8 @@ def plain(text):
 
 
 def numbers_kept(source, result):
-    wanted, got = digits(source), digits(result)
-    for number in wanted:
-        if number in got:
-            got.remove(number)
-        else:
-            return False
-    return True
+    """The same numbers, the same number of times: none lost and none added."""
+    return digits(source) == digits(result)
 
 
 def length_ok(source, result):
@@ -111,14 +109,42 @@ def length_ok(source, result):
     return 0.3 <= len(result) / len(source) <= 3.5
 
 
+# Capitalised in English but ordinary words, which a translation rightly changes.
+NOT_NAMES = {plain(word) for word in (
+    "Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July "
+    "August September October November December English Spanish Finnish").split()}
+
+
 def names_kept(source, result):
     flat = plain(result)
-    return all(plain(name) in flat for name in NAME.findall(source))
+    return all(plain(name) in flat for name in NAME.findall(source) if plain(name) not in NOT_NAMES)
+
+
+def person_names_kept(source, result):
+    """Stricter than names_kept, for the warning flag: only a capitalised word
+    standing alone between ordinary words ("Thank you Maria for writing").
+    Headings and titles ("Support Team", "Account Update") are capitalised
+    throughout and are rightly translated, so they are not judged here."""
+    words = source.split()
+    capital = lambda word: word[:1].isupper()
+    flat = plain(result)
+    for i in range(1, len(words)):
+        word = words[i].strip(".,;:!?…()\"'’")
+        if (len(word) < 3 or not capital(word) or not word.isalpha() or plain(word) in NOT_NAMES
+                or words[i - 1][-1:] in ".!?…:" or capital(words[i - 1])
+                or not any(c.isalpha() for c in words[i - 1])  # after a bullet or a number: a sentence start
+                or (i + 1 < len(words) and capital(words[i + 1]))):
+            continue
+        if plain(word) not in flat:
+            return False
+    return True
 
 
 def links_kept(source, result):
     """Web and email addresses must come back exactly as written."""
-    return all(link.rstrip(".,;:!?)") in result for link in LINK.findall(source))
+    def addresses(text):
+        return sorted(link.rstrip(".,;:!?)") for link in LINK.findall(text))
+    return addresses(source) == addresses(result)
 
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -179,7 +205,12 @@ class Engine:
         translator, encode, decode = self.pairs[pair]
         rules = self.terms.get(pair, [])
         tokens = [encode.encode(apply_terms(rules, s), out_type=str) + ["</s>"] for s in sentences]
-        results = translator.translate_batch(tokens, beam_size=4, max_decoding_length=512, repetition_penalty=1.1, max_batch_size=32)
+        if any(len(sentence) > MAX_INPUT_TOKENS for sentence in tokens):
+            raise ValueError("input exceeds the model's token limit")
+        results = translator.translate_batch(tokens, beam_size=4, max_input_length=MAX_INPUT_TOKENS,
+                                             max_decoding_length=MAX_OUTPUT_TOKENS, repetition_penalty=1.1, max_batch_size=32)
+        if any(len(r.hypotheses[0]) >= MAX_OUTPUT_TOKENS for r in results):
+            raise ValueError("output reached the model's token limit")
         return [decode.decode(r.hypotheses[0]) for r in results]
 
     def step(self, pair, texts, keep=()):
@@ -214,9 +245,13 @@ class Engine:
                 sentences, translated = flat[start:start + count], done[start:start + count]
                 joined = " ".join(translated)
                 second = whole.get(core)
-                if second is not None and safe(core, second, keep) and (names_kept(core, second) or not names_kept(core, joined)):
+                first_ok = all(safe(s, r, keep) for s, r in zip(sentences, translated))
+                first_names = all(names_kept(s, r) for s, r in zip(sentences, translated))
+                if second is not None and safe(core, second, keep) and (names_kept(core, second) or not first_ok or not first_names):
                     joined = second
-                elif not all(safe(s, r, keep) for s, r in zip(sentences, translated)):
+                    if not person_names_kept(core, second):
+                        flagged = True
+                elif not first_ok or not all(person_names_kept(s, r) for s, r in zip(sentences, translated)):
                     flagged = True
                 lead = line[: len(line) - len(line.lstrip())]
                 result.append(lead + joined + line[len(line.rstrip()):])

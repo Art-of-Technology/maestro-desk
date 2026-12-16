@@ -87,6 +87,13 @@ describe('built-in translation client', () => {
     expect(await builtinTranslate.translate([english], 'Spanish', 'English')).toEqual({ texts: ['x'], flagged: true });
   });
 
+  it('does not use an answer whose safety flags are missing or malformed', async () => {
+    for (const flagged of [undefined, [], [null], [false, false], 'no']) {
+      translate = () => Response.json({ translatedText: ['Hola'], flagged });
+      expect(await builtinTranslate.translate([english], 'Spanish', 'English')).toBeNull();
+    }
+  });
+
   it('returns null, never an error, for anything it cannot do', async () => {
     // A language the service has not loaded, and one it never can (Cantonese).
     expect(await builtinTranslate.translate([english], 'German', 'English')).toBeNull();

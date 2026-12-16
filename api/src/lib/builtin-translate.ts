@@ -114,13 +114,16 @@ export const builtinTranslate = {
         const kept = [...new Set(keep.map(k => k.trim()).filter(k => k.length >= 2 && k.length <= 100))].slice(0, 20);
         const answer = await call('/translate', { q: indexes.map(i => texts[i]), source: sourceCode, target: targetCode, keep: kept }) as
           { translatedText?: unknown; flagged?: unknown };
-        const got = answer?.translatedText;
+        const got = answer?.translatedText, flags = answer?.flagged;
+        // The safety flags are part of the answer: without one per text there
+        // is no evidence the checks ran, so the result is not used.
         if (!Array.isArray(got) || got.length !== indexes.length
-          || got.some((text, n) => typeof text !== 'string' || (texts[indexes[n]].trim() && !text.trim()))) {
+          || got.some((text, n) => typeof text !== 'string' || (texts[indexes[n]].trim() && !text.trim()))
+          || !Array.isArray(flags) || flags.length !== indexes.length || flags.some(value => typeof value !== 'boolean')) {
           throw new Error('Incomplete translation');
         }
         indexes.forEach((i, n) => { out[i] = got[n] as string; });
-        flagged = flagged || (Array.isArray(answer.flagged) && answer.flagged.some(Boolean));
+        flagged = flagged || flags.some(Boolean);
       }
       return { texts: out, flagged };
     } catch (error) {

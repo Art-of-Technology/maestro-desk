@@ -40,6 +40,10 @@ class Checks(unittest.TestCase):
     def test_numbers(self):
         self.assertTrue(server.numbers_kept("Paid $1,250.50 on 12/03", "Pagado 1.250,50 $ el 12/03"))
         self.assertFalse(server.numbers_kept("You wagered 210 of 700", "Olet kierrättänyt 700"))
+        # A number the source never had is as wrong as a missing one.
+        self.assertFalse(server.numbers_kept("Pay 50 now.", "Pay 50 now plus 100."))
+        self.assertFalse(server.numbers_kept("No fee.", "Fee 25."))
+        self.assertFalse(server.numbers_kept("Pay 50.", "Pay 50 plus 50."))
         self.assertTrue(server.numbers_kept("No numbers", "Sin números"))
 
     def test_length(self):
@@ -51,6 +55,13 @@ class Checks(unittest.TestCase):
         self.assertTrue(server.names_kept("Hello Maria, thank you", "Hola María, gracias"))
         self.assertFalse(server.names_kept("Hello Maria, thank you", "Gracias por su modificación"))
         self.assertTrue(server.names_kept("Thank you. Maria will call", "x"))  # sentence start: not judged
+        self.assertTrue(server.names_kept("We reply on Monday in English", "Respondemos el lunes en inglés"))
+        # The warning flag judges only a lone name, not a capitalised heading.
+        self.assertFalse(server.person_names_kept("Thank you Maria for writing", "Gracias por escribir"))
+        self.assertTrue(server.person_names_kept("Thank you Maria for writing", "Gracias María por escribir"))
+        self.assertTrue(server.person_names_kept("The Space Casino Support Team", "El equipo de soporte"))
+        self.assertTrue(server.person_names_kept("See you on Monday then", "Nos vemos el lunes"))
+        self.assertTrue(server.person_names_kept("- Your deposit was credited", "- Su depósito fue acreditado"))
 
 
 class LinksAndPhrases(unittest.TestCase):
@@ -59,6 +70,10 @@ class LinksAndPhrases(unittest.TestCase):
         self.assertTrue(server.safe(source, "Escriba a support@example.com o visite https://example.com/help."))
         self.assertFalse(server.safe(source, "Escriba a soporte@example.com o visite https://example.com/help."))
         self.assertFalse(server.safe(source, "Escriba a support@example.com o visite https://example.com/ayuda."))
+        # A longer address that merely starts with the right one is a different address.
+        self.assertFalse(server.safe("Write to support@example.com", "Escriba a support@example.com.es"))
+        self.assertFalse(server.safe("Visit https://example.com/help", "Visite https://example.com/helpful"))
+        self.assertFalse(server.safe("Thank you for writing.", "Gracias, visite https://example.com"))
 
     def test_an_email_address_the_model_broke_is_put_back(self):
         source = "Write to Support.Team@example.com today."
@@ -140,6 +155,11 @@ class Steps(unittest.TestCase):
         engine = FakeEngine(model, pairs=(("en", "es"),))
         out, _ = engine.translate(["Hello Maria, thank you for contacting us. Your case is ready."], "en", "es")
         self.assertEqual(out, ["Hola Maria, gracias. Su caso está listo."])
+
+    def test_a_name_lost_in_both_attempts_is_flagged(self):
+        engine = FakeEngine(lambda s: "Gracias por su mensaje de hoy.", pairs=(("en", "es"),))
+        _, flags = engine.translate(["Thank you Maria for your message."], "en", "es")
+        self.assertEqual(flags, [True])
 
     def test_pivot_and_unsupported(self):
         engine = FakeEngine(lambda s: s + "!", pairs=(("es", "en"), ("en", "fi")))
