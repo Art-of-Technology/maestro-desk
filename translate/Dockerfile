@@ -27,7 +27,9 @@ COPY --from=convert /models/en-es /models/en-es
 COPY --from=convert /models/en-fi /models/en-fi
 COPY server.py terms.json /app/
 USER translate
-ENV PORT=5000 PYTHONUNBUFFERED=1
+# Large blocks (model weights) are given back to the system the moment a model
+# is unloaded, instead of being kept for reuse; few arenas keep the rest small.
+ENV PORT=5000 PYTHONUNBUFFERED=1 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072 MALLOC_ARENA_MAX=2
 EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4).status == 200 else 1)"

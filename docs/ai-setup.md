@@ -68,9 +68,18 @@ Translation is tried on our own service first and only then on the AI provider.
   service's own `TRANSLATE_API_KEY`. Production refuses to start with a URL
   and no key, and the service refuses to start without a key unless
   `TRANSLATE_ALLOW_NO_KEY=1` is set (developer machines only).
+- **Memory:** a model is about 250 MB. The service loads a model when a
+  request needs it, keeps the two most recently used (`TRANSLATE_MAX_MODELS`)
+  and lets go of any not used for 15 minutes (`TRANSLATE_IDLE_SECONDS`, 0 =
+  never). Measured: about 25 MB idle and about 520 MB in use, including with
+  all four language directions arriving at once. A 1 GB limit is enough. At
+  start-up every model is loaded once as a self-check before the service
+  reports healthy, so a broken image fails its deploy.
+  The first translation after a change of language waits about a second for
+  the load; the translations themselves are identical.
 - **Adding a language:** add its two models (to and from English) to
-  `translate/Dockerfile` and redeploy the service. Allow about 250 MB of
-  memory per model. The API needs no change.
+  `translate/Dockerfile` and redeploy the service. Memory does not grow with
+  the number of languages, only the image size does. The API needs no change.
 - **Running it locally:** `docker build -t respovia-translate translate`, then
   `docker run -e TRANSLATE_ALLOW_NO_KEY=1 -p 127.0.0.1:5000:5000 respovia-translate` and set
   `TRANSLATE_URL=http://127.0.0.1:5000`. The first build downloads about
