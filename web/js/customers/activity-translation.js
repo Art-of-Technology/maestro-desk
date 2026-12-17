@@ -38,7 +38,8 @@ export async function translateActivity(ds, button, entry) {
     text.textContent = result.translation;
     translations.set(row, { showing: true });
     button.textContent = 'Show original';
-    status.textContent = 'Translated to ' + target + (warning ? '. Could not save translation; translating again may use AI credits.' : '');
+    status.textContent = 'Translated to ' + target + (result.flagged ? '. Check amounts, names and links against the original.' : '')
+      + (warning ? '. Could not save translation in this browser.' : '');
   } catch (error) {
     if (row.isConnected && scope === translationScope()) status.textContent = error.message || 'Could not translate. Try again.';
   } finally {

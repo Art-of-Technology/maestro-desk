@@ -22,7 +22,7 @@ test('manual replies preserve checks, rich content and attachments without AI', 
         if (scenario === 'edited') text = 'Changed draft';
         return true;
       },
-      prepareCustomerReply: () => { throw Error('Manual send must not use AI'); },
+      prepareAndConfirmCustomerReply: () => { throw Error('Manual send must not use AI'); },
       replyWarnings: () => [], loadMessageReview: () => null, confirmedReplySuggestion: () => null,
       onComposeInput() {}, prepareDraftSend: async () => ({ version: 5 }), finishDraftSend: () => true,
       refreshPersonalDraft: async () => {},
@@ -60,7 +60,7 @@ test('new-ticket manual sends require confirmation and omit translation while ke
       window: { confirm: message => { expect(message).toContain('will not be translated'); return scenario !== 'cancelled'; } },
       required: () => false, setBusy: value => { state.busy = value; },
       isSessionApiBacked: () => true, getWorkspaceId: () => 'one', getJwt: () => 'session',
-      prepareCustomerReply: async () => { aiCalls++; throw Error('AI unavailable'); },
+      prepareAndConfirmCustomerReply: async () => { aiCalls++; throw Error('AI unavailable'); },
       createOnServer: async (snapshot, args) => {
         posted.push({ snapshot, args });
         if (scenario === 'failed') throw Error('Unavailable');

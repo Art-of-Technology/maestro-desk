@@ -45,6 +45,7 @@ import { hydrateLayouts } from './layouts/index.js';
 import { closeGuides, initGuides } from './guides/index.js';
 import { flushBrowserDrafts } from './tickets/drafts.js';
 import { closeModal } from './core/modal.js';
+import { closeReplyPreview } from './ai/reply-preview.js';
 
 // Demo personas call login(role, name, initials); real-auth boot paths pass
 // the identity/capability extras in `opts` (an options object rather than a
@@ -160,6 +161,7 @@ async function logout({force=false,broadcast=true}={}) {
     if(SESSION!==startingSession)return;
   }
   closeModal();
+  closeReplyPreview();
   closeGuides(false);
   const signedOutUserId = SESSION?.userId;
   suspendUrlRouting();

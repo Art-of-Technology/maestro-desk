@@ -24,6 +24,8 @@ mock.module('../web/js/ai/formatted-translation.js', () => ({ translateFormatted
   await req({ action:'translate' });
   return { translation: 'Texto traducido', translationHtml: html.replace('Hello', 'Hola') };
 } }));
+const previews = []; let previewAnswer = result => result;
+mock.module('../web/js/ai/reply-preview.js', () => ({ confirmTranslatedReply: async (result, hooks) => { previews.push({ result, hooks }); return previewAnswer(result, hooks); } }));
 const tx = await import('../web/js/ai/translate.js');
 const fixture = () => ({ id:'T1', _uuid:'ticket-1', _detailLoaded:true, msgs:[{ _uuid:'m1',r:'customer',t:'Necesito ayuda con mi cuenta' }] });
 beforeEach(() => { scope='user:workspace'; answer='Spanish'; failure=false; release=null; calls=0; cacheOptions.length=0; requests.length=0; storage.clear(); tickets.length=0; customers.length=0; labels.clear(); });
@@ -249,4 +251,50 @@ test('customer wording always beats the profile, even when detection has no answ
   expect(tx.customerLanguageStatus(t)).toContain('Detection failed');
   tickets.push(t); tx.setCustomerLanguage('T1','Italian');
   expect(tx.customerLanguageStatus(t)).toContain('Selected manually');
+});
+
+test('a translated reply is checked by the agent before sending, and plain sends skip the check', async () => {
+  const t=fixture(); tickets.push(t); tx.initialiseReplyLanguage(t); tx.setCustomerLanguage('T1','Spanish');
+  answer='English'; previews.length=0; requests.length=0; previewAnswer = result => result;
+  const sent=await tx.prepareAndConfirmCustomerReply(t,'Hello',null);
+  expect(sent.translatedTo).toBe('Spanish'); expect(previews).toHaveLength(1);
+  expect(previews[0].hooks.writtenLanguage).toBe('English');
+  expect(previews[0].hooks.freeCheck).toBe(false);                      // this fixture translated with AI
+  // The server is told both languages, so it can translate without the AI provider.
+  const translate=requests.find(r => r.action==='translate');
+  expect(translate.targetLanguage).toBe('Spanish'); expect(translate.sourceLanguage).toBe('English'); expect(translate.engine).toBeUndefined();
+  // Translating back for the check goes the other way.
+  requests.length=0;
+  await previews[0].hooks.translateBack('Texto traducido','Spanish');
+  expect(requests[0].targetLanguage).toBe('English'); expect(requests[0].sourceLanguage).toBe('Spanish');
+  // Improve with AI asks for the provider on purpose, and only translates:
+  // the languages are not detected again.
+  requests.length=0;
+  expect((await previews[0].hooks.improve()).translatedTo).toBe('Spanish');
+  expect(requests.map(r => r.action)).toEqual(['translate']);
+  expect(requests[0].engine).toBe('ai'); expect(requests[0].targetLanguage).toBe('Spanish');
+  // A message longer than the language sample states no source, so the server reads all of it.
+  requests.length=0;
+  await tx.translateText('Hola. '.repeat(120),'English',request,{source:'Spanish'});
+  expect(requests[0].sourceLanguage).toBe('Spanish');
+  const long={ _uuid:'m-long', r:'customer', t:'Hello there. '.repeat(60)+'Necesito ayuda.' };
+  const ticket=fixture(); ticket.msgs=[long]; ticket.translateThread=true; tickets.length=0; tickets.push(ticket);
+  answer='Spanish'; requests.length=0;
+  await tx.detectAndTranslateThread(ticket.id);
+  const threadRequest=requests.find(r => r.action==='translate');
+  expect(threadRequest.targetLanguage).toBe('English'); expect(threadRequest.sourceLanguage).toBeUndefined(); tickets.length=0; tickets.push(t);
+  answer='English';
+  // Back to draft: nothing to send.
+  previewAnswer = () => null;
+  expect(await tx.prepareAndConfirmCustomerReply(t,'Hello',null)).toBeNull();
+  // Already in the customer's language, or sent as written: no preview.
+  previews.length=0; answer='Spanish';
+  expect((await tx.prepareAndConfirmCustomerReply(t,'Hola',null)).translatedTo).toBeNull();
+  tx.toggleAutoTranslateReplies('T1',false);
+  expect((await tx.prepareAndConfirmCustomerReply(t,'Hello',null)).translatedTo).toBeNull();
+  expect(previews).toHaveLength(0);
+  // A failed translation still stops the send, before any preview.
+  tx.toggleAutoTranslateReplies('T1',true); answer='English'; failure=true;
+  await expect(tx.prepareAndConfirmCustomerReply(t,'Hello',null)).rejects.toThrow();
+  expect(previews).toHaveLength(0);
 });

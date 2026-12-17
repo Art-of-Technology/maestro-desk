@@ -19,7 +19,7 @@ test('new-ticket closure requires a message, a valid reason and confirmed sendin
       required:()=>false,alert(){},window:{confirm:()=>true},setBusy:v=>{state.busy=v;},
       getWorkspaceId:()=>workspace,getJwt:()=> 'session',isSessionApiBacked:()=>true,
       loadStatusOptions:async()=>{},statusOptionsState:()=>({ready:true}),statusChoice:()=>({is_active:true,reason_required:true,reasons:[{key:'other',is_active:true}]}),
-      prepareCustomerReply:async()=>({translation:'Hola',replyLanguage:'Spanish'}),
+      prepareAndConfirmCustomerReply:async()=>({translation:'Hola',replyLanguage:'Spanish'}),
       createOnServer:async()=>{created++;if(scenario==='switched')workspace='two';return scenario==='creation-failed'?null:{displayId:ticket.id,keptDraft:scenario==='send-failed',emailed:['sent','close-failed'].includes(scenario)};},
       apiPost:async()=>{closed++;if(scenario==='close-failed')throw Error('Close unavailable');return {ticket:{status_key:'closed'}};},
       applyClosedTicket:t=>{t.status='closed';},showCloseTickets:()=>{retry++;},

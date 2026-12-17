@@ -37,7 +37,7 @@ export default async page => {
         else {
           let text='Su cuenta está lista.';
           try { const nodes=JSON.parse(body.messages[0].content); if(Array.isArray(nodes)) text=JSON.stringify(nodes.map(()=>'Su cuenta está lista.')); } catch {}
-          json={text};
+          json={text,model:'built-in-translate'};
         }
       } else if(path.includes('/drafts/')) {
         const tab=path.split('/').at(-1);
@@ -98,6 +98,35 @@ export default async page => {
     const aiBefore = ai.length;
     if(scenario==='switched-tab') await p.evaluate(async()=> (await import('/js/core/state.js')).setComposeTabValue('note'));
     await p.locator('[data-action="modal.confirm"]').click();
+    // A translated reply is shown to the agent, with a translate-back, before anything is sent.
+    if(!['translation-failed','switched-tab'].includes(scenario)) {
+      const previewSend=p.locator('[data-action="replyPreview.send"]');
+      await previewSend.waitFor();
+      await p.locator('#reply-preview-back').filter({hasText:'Su cuenta'}).waitFor();
+      check(requests.length===0&&closes===0,'Preview opens before anything is sent or closed');
+      check((await p.locator('.reply-preview-text').first().innerText()).includes('Su cuenta está lista.'),'Preview shows the translated reply');
+      check(await p.locator('#closure-reason').count()===1,'The closure window is still there behind the preview');
+      check(await p.evaluate(async()=>(await import('/js/ai/reply-preview.js')).previewText({translation:'x',translationHtml:'<p>Hola Maria,</p><p>Su cuenta<br>está lista.</p><ul><li>Uno</li><li>Dos</li></ul>'}))==='Hola Maria,\n\nSu cuenta\nestá lista.\n\nUno\n\nDos','Paragraphs and line breaks of a formatted reply are kept in the preview');
+      await p.keyboard.press('/');
+      check(await p.evaluate(()=>document.querySelector('#reply-preview').contains(document.activeElement)),'App shortcuts do not take focus out of the preview');
+      check(await p.evaluate(()=>document.querySelector('#reply-preview').contains(document.activeElement)),'Focus moves into the preview');
+      const box=await previewSend.boundingBox(), view=p.viewportSize();
+      check(box.x>=0&&box.x+box.width<=view.width&&box.y+box.height<=view.height,'Send is on screen at '+view.width);
+      if(view.width<520) check(box.height>=44,'Send is a full-size touch target on a phone');
+      await p.screenshot({path:`send-close-preview-${scenario}.png`});
+      if(scenario==='sent') {
+        await p.keyboard.press('Escape');
+        await previewSend.waitFor({state:'detached'});
+        await p.locator('#closure-error').filter({hasText:'not confirmed sent'}).waitFor();
+        check(requests.length===0&&closes===0,'Going back from the preview sends and closes nothing');
+        check(await p.evaluate(async()=> (await import('/js/tickets/composer.js')).getPlainText('TK-001').includes('Your account')),'Going back keeps the draft');
+        await p.locator('[data-action="modal.confirm"]').click();
+        await previewSend.waitFor();
+      }
+      if(scenario==='optional-reason') await p.locator('#reply-preview-skip').check();
+      await previewSend.click();
+      if(scenario==='optional-reason') check(await p.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('reply_translation_preview:send-close-')&&localStorage.getItem(k)==='off')),'“Don’t show this again” is remembered');
+    }
     if(['translation-failed','send-failed','not-emailed','switched-tab'].includes(scenario)) {
       await p.locator('#closure-error').filter({hasText:'not confirmed sent'}).waitFor();
       check(closes===0&&serverTicket.status_key==='open','Failure leaves ticket open');

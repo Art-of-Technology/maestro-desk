@@ -19,6 +19,7 @@
 // direct ES import.
 
 import { apiGet, getWorkspaceId, getBrandId, setWorkspaceId, setBrandId } from '../core/api-client.js';
+import { closeReplyPreview } from '../ai/reply-preview.js';
 import { loadWorkspaceData } from '../core/bootstrap.js';
 import { startListSync, stopListSync } from '../tickets/list-sync.js';
 import { startRealtime, stopRealtime } from '../core/realtime.js';
@@ -180,6 +181,7 @@ async function switchWorkspace(m) {
   const prevBrand = getBrandId();
   _switching = true;
   closeSwitcher();
+  closeReplyPreview();
 
   // Tear down the previous workspace's live channels before swapping context —
   // list-sync polls, the Pubby socket, and any open-entity presence row are

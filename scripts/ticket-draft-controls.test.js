@@ -38,7 +38,7 @@ test('empty To blocks Send and Send and resolve before consuming the draft or ru
     hideSendMenu() {},
     changeTicketStatus: () => { throw Error('Must not resolve the ticket'); },
     chooseStatusReason: async () => null,
-    prepareCustomerReply: () => { throw Error('Must not run AI'); },
+    prepareAndConfirmCustomerReply: () => { throw Error('Must not run AI'); },
     prepareDraftSend: () => { throw Error('Must not consume the draft'); },
     apiPost: () => { throw Error('Must not post a message'); },
   };

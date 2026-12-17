@@ -21,12 +21,14 @@ export const getAIStatus = () => apiGet('/api/v1/ai/status');
 export const checkAIConnection = () => apiPost('/api/v1/ai/check', { model: AI_MODEL });
 export const checkAIGeneration = () => apiPost('/api/v1/ai/check-generation', { model: AI_MODEL });
 
-export async function callClaude({ system, messages, maxTokens = 1024, model, action = 'draft', sources = [], replyFormat = false, replySources = [], ticketId, replyLanguage, replyContext }) {
+export async function callClaude({ system, messages, maxTokens = 1024, model, action = 'draft', sources = [], replyFormat = false, replySources = [], ticketId, replyLanguage, replyContext, targetLanguage, sourceLanguage, translateFormat, engine }) {
   const workspace = getWorkspaceId();
   const jwt = getJwt();
   if (!workspace || !jwt) throw new Error('Sign in and select a workspace to use AI.');
   const data = await apiPost('/api/v1/ai/messages', {
     system, messages, maxTokens, model: model || AI_MODEL, action, sources, replyFormat, replySources, ticketId, replyLanguage, replyContext,
+    // Translation only: lets the server use the built-in service (no AI credit).
+    targetLanguage, sourceLanguage, translateFormat, engine,
   });
   // An in-flight result must never be applied after an account/brand switch.
   if (workspace !== getWorkspaceId() || jwt !== getJwt()) throw new Error('Workspace changed. Please try again.');
