@@ -15,13 +15,120 @@ class FakeEngine(server.Engine):
     def __init__(self, model, pairs=(("es", "en"), ("en", "fi"))):
         self.pairs = {pair: None for pair in pairs}
         self.terms = server.load_terms(os.path.join(os.path.dirname(os.path.abspath(__file__)), "terms.json"))
-        self.model = model
+        self.model_function = model
         self.seen = []
+        self.held = []
 
-    def raw(self, pair, sentences):
+    def model(self, pair):
+        from contextlib import nullcontext
+        self.held.append(pair)
+        return nullcontext()
+
+    def raw(self, pair, sentences, model=None):
         prepared = [server.apply_terms(self.terms.get(pair, []), s) for s in sentences]
         self.seen.append((pair, prepared))
-        return [self.model(s) for s in prepared]
+        return [self.model_function(s) for s in prepared]
+
+
+class Pool(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.loads = []
+        self.freed = 0
+        def freed():
+            self.freed += 1
+        self.pool = server.ModelPool(lambda key: self.loads.append(key) or "model " + key, limit=2, idle=100, clock=lambda: self.now, freed=freed)
+
+    def use(self, key):
+        with self.pool.use(key) as model:
+            return model
+
+    def test_keeps_the_two_most_recently_used(self):
+        self.assertEqual(self.use("a"), "model a")
+        self.use("b"); self.use("a"); self.use("c")           # b is the least recently used: it goes
+        self.assertEqual(self.pool.loaded(), ["a", "c"])
+        self.assertEqual(self.freed, 1)                       # memory handed back before c was loaded
+        self.use("a"); self.use("c")
+        self.assertEqual(self.loads, ["a", "b", "c"])         # nothing loaded twice while it stayed
+        self.use("b")
+        self.assertEqual(self.loads, ["a", "b", "c", "b"])
+        self.assertEqual(self.pool.loaded(), ["c", "b"])
+
+    def test_a_model_in_use_is_never_unloaded(self):
+        import threading
+        with self.pool.use("a"), self.pool.use("b"):
+            waiting = threading.Thread(target=self.use, args=("c",))
+            waiting.start(); waiting.join(0.2)
+            self.assertTrue(waiting.is_alive())               # both in use: the third waits
+            self.assertEqual(self.pool.loaded(), ["a", "b"])
+            self.now = 1000
+            self.assertEqual(self.pool.drop_idle(), 0)
+        waiting.join(5)
+        self.assertFalse(waiting.is_alive())
+        self.assertEqual(len(self.pool.loaded()), 2)
+        self.assertIn("c", self.pool.loaded())
+
+    def test_idle_models_are_let_go(self):
+        self.use("a"); self.now = 60; self.use("b"); self.now = 120
+        self.assertEqual(self.pool.drop_idle(), 1)
+        self.assertEqual(self.pool.loaded(), ["b"])
+        self.now = 500
+        self.assertEqual(self.pool.drop_idle(), 1)
+        self.assertEqual(self.pool.loaded(), [])
+        never = server.ModelPool(lambda key: key, idle=0, clock=lambda: 10 ** 9)
+        with never.use("a"):
+            pass
+        self.assertEqual(never.drop_idle(), 0)
+
+    def test_a_load_does_not_hold_up_models_already_in_memory(self):
+        import threading
+        started, release = threading.Event(), threading.Event()
+        def load(key):
+            if key == "slow":
+                started.set(); release.wait(5)
+            return key
+        pool = server.ModelPool(load, limit=2)
+        with pool.use("fast"):
+            pass
+        loading = threading.Thread(target=lambda: pool.use("slow").__enter__())
+        loading.start(); started.wait(5)
+        done = []
+        other = threading.Thread(target=lambda: [done.append(m) for m in [pool.use("fast").__enter__()]])
+        other.start(); other.join(2)
+        self.assertEqual(done, ["fast"])                      # not blocked by the load in progress
+        # A second request for the model being loaded waits for that one load.
+        same = threading.Thread(target=lambda: done.append(pool.use("slow").__enter__()))
+        same.start(); same.join(0.2)
+        self.assertTrue(same.is_alive())
+        release.set(); loading.join(5); same.join(5)
+        self.assertEqual(done, ["fast", "slow"])
+
+    def test_no_slot_in_time_is_busy_not_an_endless_wait(self):
+        pool = server.ModelPool(lambda key: key, limit=1, wait=0.2)
+        with pool.use("a"):
+            with self.assertRaises(server.Busy):
+                with pool.use("b"):
+                    pass
+        with pool.use("b") as model:                           # free again afterwards
+            self.assertEqual(model, "b")
+
+    def test_a_step_holds_its_model_once_for_both_attempts(self):
+        engine = FakeEngine(lambda s: "numero puuttuu")
+        engine.translate(["Pay 50 now."], "en", "fi")
+        self.assertEqual(engine.held, [("en", "fi")])          # first attempt and retry under one hold
+        self.assertEqual(len(engine.seen), 2)
+
+    def test_a_failed_load_leaves_room_for_the_next(self):
+        def load(key):
+            if key == "bad":
+                raise OSError("missing")
+            return key
+        pool = server.ModelPool(load, limit=1)
+        with self.assertRaises(OSError):
+            with pool.use("bad"):
+                pass
+        with pool.use("good") as model:
+            self.assertEqual(model, "good")
 
 
 class Splitting(unittest.TestCase):
