@@ -542,11 +542,11 @@ export function openTicket(id) {
       ${t.msgs.length ? `<button type="button" class="btn btn-sm ticket-jump-latest" data-action="td.jumpToLatest" data-ticket-id="${window.escAttr(id)}" aria-controls="thread-${window.escAttr(id)}">Jump to latest</button>` : ''}
       <button class="btn btn-sm" data-action="tl.details" data-ticket-id="${window.escAttr(id)}" aria-controls="ticket-details-${id}" aria-expanded="false">Details</button>
     </div>
-    <div class="ticket-translation-notice" role="status" aria-live="polite" ${!t.translatingThread && !t.translationError && !t.subjectTranslation?.translationCacheWarning && !(t.msgs || []).some(m => m.translationCacheWarning || (threadOn && m.translationFlagged)) ? 'hidden' : ''}>
+    <div class="ticket-translation-notice" role="status" aria-live="polite" ${!t.translatingThread && !t.translationError && !t.subjectTranslation?.translationCacheWarning && !(threadOn && t.subjectTranslation?.translationFlagged) && !(t.msgs || []).some(m => m.translationCacheWarning || (threadOn && m.translationFlagged)) ? 'hidden' : ''}>
       ${t.translatingThread ? 'Preparing translations… You can switch to Original while this finishes.' : t.translationError ? window.escHtml(t.translationError) : ''}
       ${t.translationError && threadOn ? `<button class="btn btn-sm" data-action="td.translatedConversation" data-ticket-id="${window.escAttr(id)}">Retry translation</button>` : ''}
       ${t.subjectTranslation?.translationCacheWarning || (t.msgs || []).some(m => m.translationCacheWarning) ? '<span>Could not save translations in this browser. Reloading translates them again.</span>' : ''}
-      ${threadOn && (t.msgs || []).some(m => m.translationFlagged) ? '<span>Part of this translation did not pass an automatic check. Compare amounts, names and links with Original.</span>' : ''}
+      ${threadOn && (t.subjectTranslation?.translationFlagged || (t.msgs || []).some(m => m.translationFlagged)) ? '<span>Part of this translation did not pass an automatic check. Compare amounts, names and links with Original.</span>' : ''}
     </div>`;
 
   // Sentiment backfill nudge — only when this is a real (api-backed)

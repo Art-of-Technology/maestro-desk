@@ -66,7 +66,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
       event.stopPropagation();
       if (event.key === 'Escape') { event.preventDefault(); finish(null); return; }
       if (event.key !== 'Tab') return;
-      const stops = [...layer.querySelectorAll('button, input, [tabindex="0"]')];
+      const stops = [...layer.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
       const first = stops[0], last = stops.at(-1);
       if (!first) return;
       const inside = stops.includes(document.activeElement);
@@ -154,7 +154,11 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
         busy = false;
         if (failure) { notice = failure + ' The translation above is unchanged.'; paint(); return; }
         current = better;
-        if (back.state === 'ask') paint(); else void check();
+        // A free check is repeated for the new text. A paid one is never
+        // repeated by itself: the agent asks again, and any check still on
+        // its way for the old text is dropped.
+        if (freeCheck) void check();
+        else { ++round; back = { state: 'ask' }; paint(); }
       },
     };
     if (freeCheck) void check(); else paint();

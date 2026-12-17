@@ -133,6 +133,15 @@ test('a language only AI translates is not translated back until the agent asks'
   await tick();
   expect(backs).toBe(0); expect(html).toContain('Translate back to check');
   actions['replyPreview.back'](); await unknown;
+  // A paid check the agent asked for is not repeated by itself after Improve with AI.
+  backs = 0;
+  const paid = preview.confirmTranslatedReply(translated, hooks({ freeCheck: false }));
+  await tick(); actions['replyPreview.check'](); await tick();
+  expect(backs).toBe(1);
+  await actions['replyPreview.improve'](); await tick();
+  expect(backs).toBe(1);
+  expect(html).toContain('Hola Maria, mejorado'); expect(html).toContain('Translate back to check');
+  actions['replyPreview.back'](); await paid; backs = 0;
   const german = { ...translated, translatedTo: 'German', builtIn: false };
   const pending = preview.confirmTranslatedReply(german, hooks());
   await tick();
