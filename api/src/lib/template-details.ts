@@ -118,21 +118,45 @@ export function detectDetails(text: string, context: DetailContext = {}, setting
     for (const first of new Set(agents.map(name => name.split(' ')[0]).filter(name => name.length >= 2)))
       add(new RegExp(`(?<=^[ \\t]*)${escape(first)}(?=[ \\t]*[,.!]?[ \\t]*\\r?$)`, 'gimu'), placeholderFor('agent'), 'agent', 2, writtenAsName);
   }
-  for (const shape of SHAPES) if (on(shape.detail)) add(shape.pattern, placeholderFor(shape.detail), shape.detail, shape.rank);
+  // A switched-off shape still claims its text, so that text stays as written:
+  // with dates off, 2026-12-18 must not come back as a reference number.
+  for (const shape of SHAPES) add(shape.pattern, on(shape.detail) ? placeholderFor(shape.detail) : null, shape.detail, shape.rank);
 
   // Anything that touches a phrase the brand always keeps stays as written.
   // Words are matched whole ("win" does not keep "Edwin"); a web address also
   // keeps every link that contains it.
-  const kept: [number, number][] = [];
+  const keptSpans: [number, number][] = [];
   for (const phrase of new Set(settings.keep.slice(0, MAX_PHRASES).map(clean).filter(p => p.length >= 3))) {
     const pattern = /[./:@]/.test(phrase) ? phrase.split(' ').map(escape).join('\\s+') : phrasePattern(phrase);
-    for (const match of text.matchAll(new RegExp(pattern, 'giu'))) kept.push([match.index, match.index + match[0].length]);
+    for (const match of text.matchAll(new RegExp(pattern, 'giu'))) keptSpans.push([match.index, match.index + match[0].length]);
   }
+  // Merged and in order, so the walk below checks each one once.
+  keptSpans.sort((a, b) => a[0] - b[0]);
+  const kept: [number, number][] = [];
+  for (const [start, end] of keptSpans) {
+    const previous = kept.at(-1);
+    if (previous && start <= previous[1]) previous[1] = Math.max(previous[1], end);
+    else kept.push([start, end]);
+  }
+  let keptAt = 0;
+  const touchesKept = (start: number, end: number) => {
+    while (keptAt < kept.length && kept[keptAt][1] <= start) keptAt++;
+    return keptAt < kept.length && kept[keptAt][0] < end;
+  };
 
   // Earliest first; at the same start the longest wins, then the lower rank.
   found.sort((a, b) => a.start - b.start || b.end - a.end || a.rank - b.rank);
   const segments: Segment[] = [];
+  // Names already taken: placeholders the text came with, then each one handed
+  // out here. A second amount is {amount_2}, or {amount_3} if that is in use.
+  const taken = new Set(Array.from(text.matchAll(/\{[a-z][a-z0-9_]{0,39}\}/gi), match => match[0].toLowerCase()));
   const numbered = new Map<string, Map<string, string>>();
+  const freeName = (base: string) => {
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base.slice(0, -1)}_${n}}`;
+    taken.add(name.toLowerCase());
+    return name;
+  };
   let at = 0;
   const plain = (value: string) => {
     if (!value) return;
@@ -141,15 +165,16 @@ export function detectDetails(text: string, context: DetailContext = {}, setting
   };
   for (const item of found) {
     if (item.start < at) continue;
-    const blocked = !item.placeholder || !item.detail || kept.some(([start, end]) => item.start < end && start < item.end);
+    const blocked = !item.placeholder || !item.detail || touchesKept(item.start, item.end);
     if (blocked) { plain(text.slice(at, item.end)); at = item.end; continue; }
     plain(text.slice(at, item.start));
     const original = text.slice(item.start, item.end);
     let placeholder = item.placeholder!;
     if (!AUTOFILLED.has(item.detail!)) {
       const seen = numbered.get(placeholder) ?? numbered.set(placeholder, new Map()).get(placeholder)!;
-      const same = original.toLowerCase().replace(/\s+/g, ' ');
-      if (!seen.has(same)) seen.set(same, seen.size ? `${placeholder.slice(0, -1)}_${seen.size + 1}}` : placeholder);
+      // Capitals can matter in a web address; elsewhere "Big Bass" is "big bass".
+      const same = item.detail === 'link' ? original : original.toLowerCase().replace(/\s+/g, ' ');
+      if (!seen.has(same)) seen.set(same, freeName(placeholder));
       placeholder = seen.get(same)!;
     }
     segments.push({ original, placeholder, detail: item.detail! });

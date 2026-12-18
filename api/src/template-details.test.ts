@@ -67,6 +67,15 @@ describe('details recognised by shape', () => {
       .toBe('Your bonus is active. Your username is {username}. Welcome to {brand}, feeling lucky today?');
     expect(run('annie77 and Annie77')).toBe('{username} and Annie77');
   });
+  it('never reuses a placeholder name that is already taken', () => {
+    expect(run('Original {amount}, refund €50, fee €5')).toBe('Original {amount}, refund {amount_2}, fee {amount_3}');
+    expect(run('Paid €50 then €20 for Book of Dead', { replace: [{ phrase: 'Book of Dead', placeholder: 'amount_2' }] })).toBe('Paid {amount} then {amount_2} for {amount_2_2}');
+    expect(run('See https://site.test/ABC and https://site.test/abc and https://site.test/ABC')).toBe('See {link} and {link_2} and {link}');
+  });
+  it('a switched-off detail stays as written, and is not picked up as something else', () => {
+    expect(run('On 2026-12-18 call +52 55 1234 5678', { disabled: ['date', 'phone'] })).toBe('On 2026-12-18 call +52 55 1234 5678');
+    expect(run('On 2026-12-18 ref 1234567890', { disabled: ['date'] })).toBe('On 2026-12-18 ref {reference}');
+  });
   it('leaves placeholders already in the text alone', () => {
     expect(run('Hi {name}, ref {transaction_reference} for Ann')).toBe('Hi {name}, ref {transaction_reference} for {name}');
   });

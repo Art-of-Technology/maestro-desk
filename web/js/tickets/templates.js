@@ -136,6 +136,7 @@ function tplFormBody(t) {
 // The API swaps personal details for placeholders by rule (no AI). The agent
 // sees each swap and can turn it back. `seedState` belongs to the open editor.
 const EDITOR = 'template-editor';
+const MAX_TEMPLATE_TEXT = 20000;
 let seedState = null;
 
 function tplChangesHtml() {
@@ -173,7 +174,8 @@ function tplKeepChange(index) {
   if (!state || state.busy || !document.getElementById('tpl-changes')) return;
   if (typeof state.segments[index]?.original !== 'string') return;
   // Rebuilding the text would throw away what the agent has typed since.
-  if (!sameText(getPlainText(EDITOR), state.built)) {
+  // That includes formatting (bold, a link), which is saved with the template.
+  if (!sameText(getPlainText(EDITOR), state.built) || getHtml(EDITOR) !== state.builtHtml) {
     state.note = 'You have edited the text, so this list can no longer change it. Make the change in the text below.';
     tplPaintChanges(index);
     return;
@@ -182,6 +184,7 @@ function tplKeepChange(index) {
   state.built = buildText(state.segments, state.kept);
   state.note = '';
   setText(EDITOR, state.built);
+  state.builtHtml = getHtml(EDITOR);
   tplPaintChanges(index);
 }
 
@@ -193,12 +196,20 @@ async function tplTidyAi() {
   state.note = 'Tidying with AI…';
   tplPaintChanges();
   try {
+    // AI tidies what is in the editor now: the agent's choices and edits so far.
+    const sentText = getPlainText(EDITOR), sentHtml = getHtml(EDITOR);
+    if (!sentText.trim()) throw new Error('there is no text to tidy');
     const result = await callClaude({ action: 'generic_template', ticketId: state.ticketUuid,
-      messages: [{ role: 'user', content: state.source }], maxTokens: 2048, replyFormat: true });
+      messages: [{ role: 'user', content: sentText }], maxTokens: 2048, replyFormat: true });
     if (seedState !== state || workspace !== getWorkspaceId() || jwt !== getJwt()) return;
+    // Anything typed while AI was working is kept, and the AI text dropped.
+    if (getPlainText(EDITOR) !== sentText || getHtml(EDITOR) !== sentHtml) {
+      state.note = 'You edited the template while AI was working, so your text was kept. Choose Tidy with AI again to tidy it as it is now.';
+      return;
+    }
     if (!result.text.trim()) throw new Error('No template was generated');
     setText(EDITOR, result.text);
-    Object.assign(state, { segments: [], built: result.text, rewritten: true,
+    Object.assign(state, { segments: [], built: result.text, builtHtml: getHtml(EDITOR), rewritten: true,
       note: ['Rewritten with AI. Read it before saving.', ...(result.data?.internal?.notes || [])].join(' ') });
     state.kept.clear();
   } catch (error) {
@@ -247,8 +258,9 @@ function tplOpen(t, seed = null) {
   let saving = false;
   disposeComposer(editorId);
   const initial = t || seed;
-  seedState = seed?.segments ? { segments: seed.segments, kept: new Set(), built: seed.text, source: seed.source,
+  seedState = seed?.segments ? { segments: seed.segments, kept: new Set(), built: seed.text, builtHtml: null,
     ticketUuid: seed.ticketUuid, note: '', busy: false, rewritten: false } : null;
+  const openedSeed = seedState;
   showModal(t ? `Edit ${t.id}` : 'New template', tplFormBody(initial), async () => {
     if (!ready || saving || workspace !== getWorkspaceId() || jwt !== getJwt()) return;
     const name = document.getElementById('tpl-name').value.trim();
@@ -309,6 +321,8 @@ function tplOpen(t, seed = null) {
       host.replaceWith(fallback);
       status.textContent = 'Rich editor unavailable. Saving will use plain text.';
     }
+    // What the editor holds before the agent touches it, formatting included.
+    if (openedSeed && seedState === openedSeed) openedSeed.builtHtml = getHtml(editorId);
     ready = true;
     button.disabled = false;
   });
@@ -323,16 +337,17 @@ export async function saveReplyAsTemplate(ticketId, messageIndex) {
   if (!message && COMPOSE_TAB !== 'reply') return;
   const text = message ? message.t : getPlainText(ticketId);
   if (!text?.trim()) { showToast('Write a reply first.', 'error'); return; }
+  // Never cut a long reply short without saying so.
+  if (text.length > MAX_TEMPLATE_TEXT) { showToast(`This reply is longer than the ${MAX_TEMPLATE_TEXT.toLocaleString('en')} characters a template can hold. Shorten it, then save it as a template.`, 'error'); return; }
   const workspace = getWorkspaceId(), jwt = getJwt();
   generatingTemplate = true;
   const buttons = [...document.querySelectorAll('[data-action="td.saveTemplate"]')];
   buttons.forEach(button => { button.disabled = true; button.textContent = 'Preparing template…'; });
   try {
     // Built-in rules, no AI: the API swaps personal details for placeholders.
-    const source = text.slice(0, 20000);
-    const result = await apiPost('/api/v1/template-rules/preview', { text: source, ticketId: ticket._uuid });
+    const result = await apiPost('/api/v1/template-rules/preview', { text, ticketId: ticket._uuid });
     if (workspace !== getWorkspaceId() || jwt !== getJwt() || CURRENT_TICKET !== ticketId) return;
-    tplOpen(null, { name: '', category: 'General', text: result.text, segments: result.segments || [], source, ticketUuid: ticket._uuid });
+    tplOpen(null, { name: '', category: 'General', text: result.text, segments: result.segments || [], ticketUuid: ticket._uuid });
   } catch (error) {
     if (workspace === getWorkspaceId() && jwt === getJwt()) showToast(error.message || 'Could not prepare a template.', 'error');
   } finally {

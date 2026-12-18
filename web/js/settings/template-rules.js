@@ -49,7 +49,14 @@ async function load(force = false) {
 // refuses a save made from an older copy, so two admins cannot erase each
 // other's changes. A failed save reloads what the brand has.
 async function save(next, done) {
-  if (!state.ready || state.saving) return;
+  if (!state.ready) return;
+  // One save at a time. A second change is not dropped silently: the page is
+  // put back to what is saved and the admin is asked to repeat it.
+  if (state.saving) {
+    showToast('The last change is still being saved. Make this one again in a moment.', 'info');
+    rerender();
+    return;
+  }
   const workspace = getWorkspaceId();
   state.saving = true;
   try {

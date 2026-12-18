@@ -14,7 +14,7 @@ export default async function checkTemplateRules(page) {
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method();
     let json = {}, status = 200;
-    if (path.endsWith('/ai/messages')) { calls.ai++; status = 402; json = { error: 'AI credit has run out' }; }
+    if (path.endsWith('/ai/messages')) { calls.ai++; calls.aiText = request.postDataJSON().messages[0].content; status = 402; json = { error: 'AI credit has run out' }; }
     else if (path.endsWith('/template-rules/preview')) {
       const body = request.postDataJSON(); calls.preview.push(body);
       json = body.ticketId ? { segments, text: segments.map(s => s.placeholder || s.text).join('') }
@@ -62,6 +62,11 @@ export default async function checkTemplateRules(page) {
   await rows.nth(2).getByRole('button', { name: /^Replace again: / }).click();
   assert((await body()).endsWith('at {link} today.'), 'Replace again must restore the placeholder');
   await rows.nth(2).getByRole('button', { name: /^Keep original: / }).click();
+  // Formatting is an edit too: bold must not be thrown away by the list.
+  await page.evaluate(() => window.Quill.find(document.getElementById('compose-template-editor')).formatText(0, 2, 'bold', true, 'user'));
+  await rows.nth(1).getByRole('button', { name: /^Keep original: / }).click();
+  assert((await body()).includes('{amount}') && await page.locator('#compose-template-editor .ql-editor strong').count() === 1, 'A formatting-only edit must not be rebuilt');
+  await page.evaluate(() => window.Quill.find(document.getElementById('compose-template-editor')).formatText(0, 2, 'bold', false, 'user'));
   // Once the agent types in the body, the list must not overwrite it.
   await page.evaluate(() => { const q = window.Quill.find(document.getElementById('compose-template-editor')); q.insertText(q.getLength() - 1, ' Good luck!', 'user'); });
   await rows.nth(1).getByRole('button', { name: /^Keep original: / }).click();
@@ -72,10 +77,19 @@ export default async function checkTemplateRules(page) {
   await page.getByRole('button', { name: 'Tidy with AI', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#tpl-changes [role="status"]')?.textContent.includes('could not tidy'));
   assert(calls.ai === 1 && await body() === before, 'A failed AI tidy must leave the text unchanged');
+  assert(calls.aiText === before, 'AI must be given the text as the agent has it now');
   await page.locator('#tpl-name').fill('Big Bass Splash MX');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForSelector('#modal-container .modal', { state: 'detached' });
   assert(calls.saved?.body === before && calls.saved.body.includes(link), 'The saved template must hold the kept link');
+
+  // A reply too long for a template is refused, never cut short.
+  const previews = calls.preview.length;
+  await page.evaluate(async () => { const t = (await import('/js/core/data.js')).TICKETS[0]; t.msgs[1].t = 'x'.repeat(20001); });
+  await page.locator('[data-action="td.saveTemplate"][data-msg-idx]').first().dispatchEvent('click');
+  await page.waitForFunction(() => document.body.innerText.includes('longer than the 20,000 characters'));
+  assert(calls.preview.length === previews && !await page.locator('#tpl-changes').count(), 'A long reply must not open a cut-off template');
+  await page.evaluate(async reply => { (await import('/js/core/data.js')).TICKETS[0].msgs[1].t = reply; }, reply);
 
   // Mobile width: the list and its buttons stay inside the window.
   await page.setViewportSize({ width: 390, height: 800 });
