@@ -21,7 +21,7 @@ import { showModal, closeModal } from '../core/modal.js';
 import { mountComposer, disposeComposer, getHtml, getPlainText, setText, insertAtCursor } from './composer.js';
 import { filterTemplates, templateCategories, templateCategory } from './template-search.js';
 import { favouriteButton, favouriteStatus } from './template-favourites.js';
-import { buildText, changeGroups, sameText } from './template-changes.js';
+import { buildText, changeList, sameText } from './template-changes.js';
 import { TRANSLATOR_LANGS } from '../ai/languages.js';
 
 export function renderTemplates() {
@@ -142,14 +142,16 @@ function tplChangesHtml() {
   const state = seedState;
   if (!state) return '';
   const esc = window.escHtml;
-  const groups = changeGroups(state.segments);
-  const rows = groups.map((group, index) => {
-    const kept = state.kept.has(group.key);
+  const groups = changeList(state.segments);
+  // Each swap is its own row, with the words around it, so one "Can" can be
+  // kept ("Can you confirm") while another stays a placeholder ("Hi {name}").
+  const rows = groups.map(change => {
+    const kept = state.kept.has(change.index);
     return `<li class="tpl-change${kept ? ' is-kept' : ''}">
-      <span class="tpl-change-text"><span class="tpl-change-original">${esc(group.original)}</span>
+      <span class="tpl-change-text"><span class="tpl-change-context">${change.before ? '…' + esc(change.before) : ''}</span><span class="tpl-change-original">${esc(change.original)}</span><span class="tpl-change-context">${change.after ? esc(change.after) + '…' : ''}</span>
         <span class="tpl-change-arrow">${kept ? 'kept, not replaced with' : 'replaced with'}</span>
-        <code>${esc(group.placeholder)}</code>${group.count > 1 ? ` <span class="tpl-change-count">(${group.count} places)</span>` : ''}</span>
-      <button type="button" class="btn btn-sm" data-action="templates.keepChange" data-index="${index}" aria-pressed="${kept}" ${state.busy ? 'disabled' : ''}>${kept ? 'Replace again' : 'Keep original'}</button>
+        <code>${esc(change.placeholder)}</code></span>
+      <button type="button" class="btn btn-sm" data-action="templates.keepChange" data-index="${change.index}" aria-pressed="${kept}" aria-label="${kept ? 'Replace again' : 'Keep original'}: ${window.escAttr(change.original)}" ${state.busy ? 'disabled' : ''}>${kept ? 'Replace again' : 'Keep original'}</button>
     </li>`;
   }).join('');
   return `<div class="form-label" id="tpl-changes-label">Details replaced</div>
@@ -169,15 +171,14 @@ function tplPaintChanges(focusIndex) {
 function tplKeepChange(index) {
   const state = seedState;
   if (!state || state.busy || !document.getElementById('tpl-changes')) return;
-  const group = changeGroups(state.segments)[index];
-  if (!group) return;
+  if (typeof state.segments[index]?.original !== 'string') return;
   // Rebuilding the text would throw away what the agent has typed since.
   if (!sameText(getPlainText(EDITOR), state.built)) {
     state.note = 'You have edited the text, so this list can no longer change it. Make the change in the text below.';
     tplPaintChanges(index);
     return;
   }
-  if (state.kept.has(group.key)) state.kept.delete(group.key); else state.kept.add(group.key);
+  if (state.kept.has(index)) state.kept.delete(index); else state.kept.add(index);
   state.built = buildText(state.segments, state.kept);
   state.note = '';
   setText(EDITOR, state.built);

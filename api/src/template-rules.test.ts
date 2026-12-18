@@ -49,14 +49,26 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
 
   it('starts with the defaults and saves a brand\'s choices', async () => {
     expect((await json(await api('GET', '/template-rules'))).settings).toEqual({ disabled: [], keep: [], replace: [] });
-    const saved = await api('PUT', '/template-rules', { disabled: ['date', 'date'], keep: ['  Big  Bass Splash ', 'big bass splash', 'spacecasino.com/games'],
+    const saved = await api('PUT', '/template-rules', { version: 0, disabled: ['date', 'date'], keep: ['  Big  Bass Splash ', 'big bass splash', 'spacecasino.com/games'],
       replace: [{ phrase: 'Book of Dead', placeholder: 'game' }] });
     expect(saved.status).toBe(200);
     const expected = { disabled: ['date'], keep: ['Big Bass Splash', 'spacecasino.com/games'], replace: [{ phrase: 'Book of Dead', placeholder: 'game' }] };
-    expect((await json(saved)).settings).toEqual(expected);
-    expect((await json(await api('GET', '/template-rules'))).settings).toEqual(expected);
+    expect(await json(saved)).toEqual({ settings: expected, version: 1 });
+    expect(await json(await api('GET', '/template-rules'))).toMatchObject({ settings: expected, version: 1 });
     // The other brand is untouched.
     expect((await json(await api('GET', '/template-rules', undefined, adminToken, other))).settings).toEqual({ disabled: [], keep: [], replace: [] });
+  });
+
+  it('refuses a save made from an older copy, so one admin cannot erase another\'s change', async () => {
+    const stale = { disabled: [], keep: [], replace: [] };
+    expect((await api('PUT', '/template-rules', { ...stale, version: 0 })).status).toBe(409);
+    expect((await api('PUT', '/template-rules', { ...stale, version: 7 })).status).toBe(409);
+    const current = await json(await api('GET', '/template-rules'));
+    expect(current.settings.keep).toEqual(['Big Bass Splash', 'spacecasino.com/games']);
+    const next = await api('PUT', '/template-rules', { ...current.settings, version: current.version });
+    expect(await json(next)).toMatchObject({ version: 2 });
+    expect((await api('PUT', '/template-rules', { ...current.settings, version: current.version })).status).toBe(409);
+    expect((await api('PUT', '/template-rules', { ...stale })).status).toBe(400);
   });
 
   it('rejects settings it cannot use', async () => {
@@ -67,7 +79,7 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
       { disabled: [], keep: [], replace: [{ phrase: 'Big Bass', placeholder: 'name' }] },
       { disabled: [], keep: [], replace: [], extra: true },
       { disabled: [], keep: Array.from({ length: 201 }, (_, i) => `phrase ${i}`), replace: [] },
-    ]) expect((await api('PUT', '/template-rules', body)).status).toBe(400);
+    ]) expect((await api('PUT', '/template-rules', { ...body, version: 2 })).status).toBe(400);
   });
 
   it('only a brand admin changes the rules; an agent without the template permission sees nothing', async () => {
@@ -75,7 +87,7 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
       join users u on u.id = wm.user_id where wm.workspace_id = ${ws} and u.email = ${`tplrules-agent-${run}@t.test`}`;
     await sql`update roles set permissions = ${sql.json({ ...(role.permissions || {}), 'tools.templates': true, 'admin.inboxes': false, 'tickets.view_all': true })} where id = ${role.id}`;
     expect((await api('GET', '/template-rules', undefined, agentToken)).status).toBe(200);
-    expect((await api('PUT', '/template-rules', { disabled: [], keep: [], replace: [] }, agentToken)).status).toBe(403);
+    expect((await api('PUT', '/template-rules', { version: 2, disabled: [], keep: [], replace: [] }, agentToken)).status).toBe(403);
     await sql`update roles set permissions = ${sql.json({ ...(role.permissions || {}), 'tools.templates': false })} where id = ${role.id}`;
     expect((await api('GET', '/template-rules', undefined, agentToken)).status).toBe(403);
     expect((await api('POST', '/template-rules/preview', { text: 'Hi' }, agentToken)).status).toBe(403);
@@ -91,6 +103,13 @@ process.env.POSTMARK_INBOUND_SECRET ||= 'inbound-secret-0123456789';
       .toEqual([['Ann', '{name}', 'name'], ['€50', '{amount}', 'amount'], ['TK-900', '{ticket}', 'ticket'], ['Book of Dead', '{game}', 'custom'],
         ['Jodi Smith', '{agent}', 'agent'], ['Space Casino', '{brand}', 'brand']]);
     expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('looks for the brand the customer belongs to, which is what {brand} is filled with', async () => {
+    await sql`update customers set brand = 'Lucky Spins' where workspace_id = ${ws}`;
+    const body = await json(await api('POST', '/template-rules/preview', { ticketId, text: 'Welcome to Lucky Spins, part of Space Casino.' }));
+    expect(body.text).toBe('Welcome to {brand}, part of Space Casino.');
+    await sql`update customers set brand = null where workspace_id = ${ws}`;
   });
 
   it('tries text without a ticket, using the saved rules', async () => {

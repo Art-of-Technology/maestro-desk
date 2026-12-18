@@ -9,6 +9,8 @@ create table template_rule_settings (
   keep_phrases      text[] not null default '{}' check (cardinality(keep_phrases) <= 200),
   -- The brand's own replacements: [{ "phrase": "...", "placeholder": "game" }].
   replace_rules     jsonb not null default '[]' check (jsonb_typeof(replace_rules) = 'array'),
+  -- Raised on every save, so two admins cannot overwrite each other unseen.
+  version           int not null default 1,
   updated_by        uuid references users(id) on delete set null,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now()

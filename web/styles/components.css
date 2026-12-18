@@ -343,7 +343,8 @@ textarea.form-input{resize:vertical;min-height:72px;border-radius:var(--r2)}
 .tpl-change-text{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--ink2)}
 .tpl-change-original{color:var(--ink);font-weight:600}
 .tpl-change.is-kept code{text-decoration:line-through}
-.tpl-change-count{color:var(--ink3)}
+.tpl-change-context{color:var(--ink3);white-space:pre-wrap}
+.tpl-change-arrow{display:block}
 .tpl-change .btn{flex:none}
 .tpl-change-note{font-size:12px;color:var(--ink2);margin:8px 0 0;line-height:1.5}
 

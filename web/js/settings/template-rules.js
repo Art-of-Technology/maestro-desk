@@ -10,13 +10,13 @@ const PAGE = 'template-rules';
 const MAX_PHRASES = 200;
 // Order and wording of the built-in details. Keys match the API's list.
 const DETAILS = [
-  ['name', 'Customer’s name', 'Maria Lopez'],
+  ['name', 'Customer’s name', 'Maria (a surname becomes {last_name})'],
   ['ticket', 'Ticket number', 'TK-1042'],
-  ['brand', 'Brand name', 'Your brand’s name'],
+  ['brand', 'Brand name', 'The customer’s brand, written as you write it'],
   ['agent', 'Agent’s name', 'A full name, or a first name signing off'],
   ['email', 'Email addresses', 'maria@example.com'],
   ['phone', 'Phone numbers', '+52 55 1234 5678'],
-  ['username', 'Customer’s username', 'maria_88'],
+  ['username', 'Customer’s username', 'maria_88, exactly as stored'],
   ['link', 'Web links', 'https://example.com/page'],
   ['amount', 'Money amounts', '€50, 1,200.00 MXN, 500 pesos'],
   ['date', 'Dates', '12/03/2026, 5 March 2026'],
@@ -24,7 +24,7 @@ const DETAILS = [
 ];
 const RESERVED = new Set(DETAILS.map(([key]) => key));
 // One brand's rules at a time; reloaded when the signed-in brand changes.
-let state = { workspace: null, ready: false, loading: false, saving: false, error: null, settings: null, test: null };
+let state = { workspace: null, ready: false, loading: false, saving: false, error: null, settings: null, version: 0, test: null };
 
 const onPage = () => document.body.dataset.currentPage === PAGE;
 const rerender = () => { if (onPage()) renderPage(PAGE); };
@@ -33,11 +33,11 @@ const tidy = value => String(value || '').trim().replace(/\s+/g, ' ');
 async function load(force = false) {
   const workspace = getWorkspaceId();
   if (!force && state.workspace === workspace && (state.ready || state.loading)) return;
-  state = { workspace, ready: false, loading: true, saving: false, error: null, settings: null, test: null };
+  state = { workspace, ready: false, loading: true, saving: false, error: null, settings: null, version: 0, test: null };
   try {
     const result = await apiGet('/api/v1/template-rules');
     if (workspace !== getWorkspaceId()) return;
-    state = { ...state, ready: true, loading: false, settings: result.settings };
+    state = { ...state, ready: true, loading: false, settings: result.settings, version: result.version || 0 };
   } catch (err) {
     if (workspace !== getWorkspaceId()) return;
     state = { ...state, loading: false, error: err?.message || 'Could not load the template rules. Try again.' };
@@ -45,15 +45,17 @@ async function load(force = false) {
   rerender();
 }
 
-// Each change is saved at once. A failed save reloads what the brand has.
+// Each change is saved at once, with the version this page loaded: the API
+// refuses a save made from an older copy, so two admins cannot erase each
+// other's changes. A failed save reloads what the brand has.
 async function save(next, done) {
   if (!state.ready || state.saving) return;
   const workspace = getWorkspaceId();
   state.saving = true;
   try {
-    const result = await apiPut('/api/v1/template-rules', next);
+    const result = await apiPut('/api/v1/template-rules', { ...next, version: state.version });
     if (workspace !== getWorkspaceId()) return;
-    state = { ...state, saving: false, settings: result.settings, test: null };
+    state = { ...state, saving: false, settings: result.settings, version: result.version, test: null };
     if (done) showToast(done, 'success');
     rerender();
   } catch (err) {
@@ -92,9 +94,10 @@ export function renderTemplateRules() {
         <td><strong>${label}</strong></td><td style="font-size:12px;color:var(--ink2)">${example}</td><td><code>{${key}}</code></td>
         <td style="text-align:center"><label class="toggle"><input type="checkbox" ${s.disabled.includes(key) ? '' : 'checked'} data-change-action="templateRules.toggle" data-detail="${key}" aria-label="Replace ${attr(label.toLowerCase())}"><span class="toggle-slider"></span></label></td>
       </tr>`).join('')}</tbody></table></div>
+    <div class="report-note">Two different amounts, dates, links or references in one reply get their own placeholder (<code>{amount}</code>, <code>{amount_2}</code>), so each can be filled in separately.</div>
 
     <h2 class="template-rules-heading">Always keep</h2>
-    <div class="report-note">Words, phrases or web addresses that are never replaced. A web address also covers every link that contains it: <code>spacecasino.com/games</code> keeps all game links.</div>
+    <div class="report-note">Words, phrases or web addresses that are never replaced. A word or phrase is matched whole (<em>win</em> does not keep <em>Edwin</em>). A web address also covers every link that contains it: <code>spacecasino.com/games</code> keeps all game links.</div>
     <ul class="template-rules-list" aria-label="Always keep">${s.keep.map((phrase, index) => `<li><span>${esc(phrase)}</span>
       <button class="btn btn-sm btn-danger" data-action="templateRules.removeKeep" data-index="${index}" aria-label="Remove ${attr(phrase)}">Remove</button></li>`).join('') || '<li class="template-rules-empty">Nothing yet.</li>'}</ul>
     <div class="template-rules-add">

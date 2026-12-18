@@ -9,8 +9,8 @@ export default async function checkTemplateRules(page) {
   const segments = [{ text: 'Hi ' }, { original: 'Ana', placeholder: '{name}', detail: 'name' }, { text: ', your ' },
     { original: '€50', placeholder: '{amount}', detail: 'amount' }, { text: ' is on its way. Play Big Bass Splash at ' },
     { original: link, placeholder: '{link}', detail: 'link' }, { text: ' today.' }];
-  let settings = { disabled: [], keep: [], replace: [] };
-  const calls = { ai: 0, preview: [], puts: [], saved: null };
+  let settings = { disabled: [], keep: [], replace: [] }, version = 0;
+  const calls = { ai: 0, preview: [], puts: [], versions: [], saved: null };
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method();
     let json = {}, status = 200;
@@ -20,8 +20,8 @@ export default async function checkTemplateRules(page) {
       json = body.ticketId ? { segments, text: segments.map(s => s.placeholder || s.text).join('') }
         : { segments: [{ text: 'Paid ' }, { original: '$5', placeholder: '{amount}', detail: 'amount' }], text: 'Paid {amount}' };
     } else if (path.endsWith('/template-rules')) {
-      if (method === 'PUT') { settings = request.postDataJSON(); calls.puts.push(settings); }
-      json = { settings };
+      if (method === 'PUT') { const { version: sent, ...next } = request.postDataJSON(); calls.versions.push(sent); settings = next; calls.puts.push(settings); version++; }
+      json = { settings, version };
     } else if (path.includes('/canned-responses') && method === 'POST') {
       calls.saved = request.postDataJSON();
       json = { canned_response: { id: 'fixture-template', display_id: 'TPL-TEST', ...calls.saved } };
@@ -53,17 +53,18 @@ export default async function checkTemplateRules(page) {
   assert(await body() === 'Hi {name}, your {amount} is on its way. Play Big Bass Splash at {link} today.', 'Editor must open with details replaced');
   const rows = page.locator('#tpl-changes .tpl-change');
   assert(await rows.count() === 3, 'Each replaced detail must be listed');
-  const keepLink = rows.nth(2).getByRole('button', { name: 'Keep original', exact: true });
+  assert((await rows.nth(0).innerText()).replace(/\s+/g, ' ').includes('…Hi Ana, your €50'), 'Each row must show the words around the detail');
+  const keepLink = rows.nth(2).getByRole('button', { name: /^Keep original: / });
   await keepLink.click();
   assert(await body() === `Hi {name}, your {amount} is on its way. Play Big Bass Splash at ${link} today.`, 'Keep original must put the link back');
-  assert(await rows.nth(2).getByRole('button', { name: 'Replace again', exact: true }).getAttribute('aria-pressed') === 'true', 'A kept detail must be marked');
+  assert(await rows.nth(2).getByRole('button', { name: /^Replace again: / }).getAttribute('aria-pressed') === 'true', 'A kept detail must be marked');
   assert(await page.evaluate(() => document.activeElement?.dataset.action === 'templates.keepChange'), 'Focus must stay on the button that was used');
-  await rows.nth(2).getByRole('button', { name: 'Replace again', exact: true }).click();
+  await rows.nth(2).getByRole('button', { name: /^Replace again: / }).click();
   assert((await body()).endsWith('at {link} today.'), 'Replace again must restore the placeholder');
-  await rows.nth(2).getByRole('button', { name: 'Keep original', exact: true }).click();
+  await rows.nth(2).getByRole('button', { name: /^Keep original: / }).click();
   // Once the agent types in the body, the list must not overwrite it.
   await page.evaluate(() => { const q = window.Quill.find(document.getElementById('compose-template-editor')); q.insertText(q.getLength() - 1, ' Good luck!', 'user'); });
-  await rows.nth(1).getByRole('button', { name: 'Keep original', exact: true }).click();
+  await rows.nth(1).getByRole('button', { name: /^Keep original: / }).click();
   assert((await body()).includes('{amount}') && (await body()).endsWith('Good luck!'), 'An edited body must not be rebuilt');
   assert((await page.locator('#tpl-changes [role="status"]').innerText()).includes('edited the text'), 'The agent must be told why nothing changed');
   // Tidy with AI is optional; with no credit the text stays as it is.
@@ -115,5 +116,6 @@ export default async function checkTemplateRules(page) {
   await page.getByRole('button', { name: 'Remove Big Bass Splash', exact: true }).click();
   await page.waitForSelector('[aria-label="Always keep"] .template-rules-empty');
   assert(calls.puts.at(-1).keep.length === 0, 'Removing a kept phrase must be saved');
+  assert(calls.versions.join() === '0,1,2,3', 'Each save must carry the version the page holds');
   return { checks };
 }

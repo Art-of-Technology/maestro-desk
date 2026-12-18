@@ -31,6 +31,9 @@ const Settings = z.object({
     placeholder: z.string().regex(/^[a-z][a-z0-9_]{0,29}$/, 'Use lowercase letters, numbers and underscores.'),
   }).strict()).max(MAX_PHRASES),
 }).strict();
+// `version` is the one the admin's page loaded (0: never saved). A save from
+// an older copy is refused, so one admin's change cannot erase another's.
+const Save = Settings.extend({ version: z.number().int().min(0) }).strict();
 const Preview = z.object({
   text: z.string().min(1).max(MAX_TEMPLATE_TEXT),
   // Without a ticket this is "Try some text" on the settings page.
@@ -50,31 +53,39 @@ function normalise(input: z.infer<typeof Settings>): TemplateRuleSettings {
   };
 }
 
-export async function loadTemplateRuleSettings(workspaceId: string): Promise<TemplateRuleSettings> {
+export async function loadTemplateRuleSettings(workspaceId: string): Promise<TemplateRuleSettings & { version: number }> {
   const sql = getDb();
-  const [row] = await sql`select disabled_details, keep_phrases, replace_rules from template_rule_settings where workspace_id = ${workspaceId}`;
+  const [row] = await sql`select disabled_details, keep_phrases, replace_rules, version from template_rule_settings where workspace_id = ${workspaceId}`;
   // Stored values were validated when saved; read them defensively all the same.
   const replace = Array.isArray(row?.replace_rules) ? row.replace_rules.filter((r: any) =>
     typeof r?.phrase === 'string' && typeof r?.placeholder === 'string' && /^[a-z][a-z0-9_]{0,29}$/.test(r.placeholder)) : [];
-  return { disabled: row?.disabled_details || [], keep: row?.keep_phrases || [], replace };
+  return { disabled: row?.disabled_details || [], keep: row?.keep_phrases || [], replace, version: row?.version ?? 0 };
 }
 
-templateRules.get('/', async (c) => c.json({ settings: await loadTemplateRuleSettings(c.get('workspaceId')), details: DETAILS }));
+templateRules.get('/', async (c) => {
+  const { version, ...settings } = await loadTemplateRuleSettings(c.get('workspaceId'));
+  return c.json({ settings, version, details: DETAILS });
+});
 
 templateRules.put('/', async (c) => {
   const denied = await requirePermission(c, 'admin.inboxes');
   if (denied) return denied;
-  const parsed = Settings.safeParse(await c.req.json().catch(() => null));
+  const parsed = Save.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400);
-  const settings = normalise(parsed.data);
+  const { version, ...input } = parsed.data;
+  const settings = normalise(input);
   const reserved = settings.replace.find(r => RESERVED.has(r.placeholder));
   if (reserved) return c.json({ error: `{${reserved.placeholder}} is a built-in placeholder. Choose another name, such as {game}.` }, 400);
   const sql = getDb(), workspaceId = c.get('workspaceId');
-  await sql`insert into template_rule_settings (workspace_id, disabled_details, keep_phrases, replace_rules, updated_by)
-    values (${workspaceId}, ${settings.disabled}, ${settings.keep}, ${sql.json(settings.replace)}, ${c.get('userId')})
-    on conflict (workspace_id) do update set disabled_details = excluded.disabled_details, keep_phrases = excluded.keep_phrases,
-      replace_rules = excluded.replace_rules, updated_by = excluded.updated_by`;
-  return c.json({ settings });
+  const [saved] = version === 0
+    ? await sql`insert into template_rule_settings (workspace_id, disabled_details, keep_phrases, replace_rules, updated_by)
+        values (${workspaceId}, ${settings.disabled}, ${settings.keep}, ${sql.json(settings.replace)}, ${c.get('userId')})
+        on conflict (workspace_id) do nothing returning version`
+    : await sql`update template_rule_settings set disabled_details = ${settings.disabled}, keep_phrases = ${settings.keep},
+        replace_rules = ${sql.json(settings.replace)}, updated_by = ${c.get('userId')}, version = version + 1
+        where workspace_id = ${workspaceId} and version = ${version} returning version`;
+  if (!saved) return c.json({ error: 'Someone else changed these rules while you had them open. They have been reloaded; make your change again.' }, 409);
+  return c.json({ settings, version: saved.version });
 });
 
 templateRules.post('/preview', async (c) => {
@@ -93,7 +104,9 @@ templateRules.post('/preview', async (c) => {
       where wm.workspace_id = ${workspaceId} limit 500`,
     loadTemplateRuleSettings(workspaceId),
   ]);
-  const segments = detectDetails(parsed.data.text, { ticket: ticket?.display_id, customer: ticket, brand: workspace?.name,
+  // {brand} is filled from the customer's own brand when a template is used,
+  // so that is the name to look for; the workspace name stands in without one.
+  const segments = detectDetails(parsed.data.text, { ticket: ticket?.display_id, customer: ticket, brand: ticket?.brand?.trim() || workspace?.name,
     agents: agents.map(a => a.name).filter(Boolean) }, settings);
   return c.json({ segments, text: replacedText(segments) });
 });

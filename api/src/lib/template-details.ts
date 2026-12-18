@@ -53,30 +53,41 @@ const SHAPES: { detail: Detail; rank: number; pattern: RegExp }[] = [
   { detail: 'amount', rank: 5, pattern: new RegExp(
     `(?<![\\p{L}\\p{N}_.,])(?:${CURRENCY}\\s?(?:${NUMBER})|(?:${NUMBER})\\s?(?:${CURRENCY}|${CURRENCY_WORD}))(?![\\p{N}])`, 'gu') },
   { detail: 'phone', rank: 6, pattern: /(?<![\p{L}\p{N}_+])\+\d[\d ()-]{6,18}\d(?![\p{L}\p{N}_])/gu },
-  // Eight or more digits, or a code of capitals with three or more digits
+  // Eight or more digits (single spaces or hyphens between them), or a code of capitals with three or more digits
   // (PAY-88213X). A bonus code such as WELCOME2 is wording, not a reference.
-  { detail: 'reference', rank: 7, pattern: /(?<![\p{L}\p{N}_-])(?:\d[\d -]{6,30}\d|(?=(?:[A-Z-]{0,40}\d){3})(?=[0-9-]{0,40}[A-Z])[A-Z0-9][A-Z0-9-]{6,38}[A-Z0-9])(?![\p{L}\p{N}_-])/gu },
+  { detail: 'reference', rank: 7, pattern: /(?<![\p{L}\p{N}_-])(?:\d(?:[ -]?\d){7,30}|(?=(?:[A-Z-]{0,40}\d){3})(?=[0-9-]{0,40}[A-Z])[A-Z0-9][A-Z0-9-]{6,38}[A-Z0-9])(?![\p{L}\p{N}_-])/gu },
 ];
 
 export function placeholderFor(detail: Detail) { return `{${detail}}`; }
+
+// Filled in by the app when a template is inserted, so one name is enough.
+// Every other placeholder is typed in by the agent: two different amounts in
+// one reply need two fields ({amount}, {amount_2}).
+const AUTOFILLED = new Set<string>(['name', 'ticket', 'brand', 'agent']);
+const USERNAME_WORDS = /(?:user\s?name|user|account|usuario|cuenta|käyttäjätunnus|käyttäjä|tunnus)\s*(?:is|es|on)?\s*[:"'“(]?\s*$/iu;
+const hasCapital = (value: string) => value !== value.toLowerCase();
+const hasCase = (value: string) => value.toLowerCase() !== value.toUpperCase();
 
 /** Splits `text` into plain text and replaced details, in order. */
 export function detectDetails(text: string, context: DetailContext = {}, settings: TemplateRuleSettings = DEFAULT_SETTINGS): Segment[] {
   text = text.slice(0, MAX_TEMPLATE_TEXT);
   const on = (detail: Detail) => !settings.disabled.includes(detail);
   const found: Found[] = [];
-  const add = (pattern: RegExp, placeholder: string | null, detail: Found['detail'], rank: number) => {
+  type Accept = (value: string, start: number) => boolean;
+  const add = (pattern: RegExp, placeholder: string | null, detail: Found['detail'], rank: number, accept?: Accept) => {
     for (const match of text.matchAll(pattern)) {
       let value = match[0];
-      // A link or amount at the end of a sentence does not own the full stop.
+      // A link at the end of a sentence does not own the full stop.
       if (detail === 'link') value = value.replace(/[.,;:!?)\]]+$/u, '');
-      if (value) found.push({ start: match.index, end: match.index + value.length, placeholder, detail, rank });
+      if (value && (!accept || accept(value, match.index))) found.push({ start: match.index, end: match.index + value.length, placeholder, detail, rank });
     }
   };
-  const phrases = (values: unknown[], detail: Detail | 'custom', placeholder: string, rank: number, min = 2) => {
+  const phrases = (values: unknown[], detail: Detail | 'custom', placeholder: string, rank: number, min = 2, exactCase = false, accept?: Accept) => {
     for (const value of new Set(values.map(clean).filter(v => v.length >= min)))
-      add(new RegExp(phrasePattern(value), 'giu'), placeholder, detail, rank);
+      add(new RegExp(phrasePattern(value), exactCase ? 'gu' : 'giu'), placeholder, detail, rank, accept);
   };
+  // A person's name is written with a capital: Will is a name, "we will" is not.
+  const writtenAsName: Accept = value => !hasCase(value) || hasCapital(value);
 
   // Placeholders already in the text are left exactly as they are.
   add(/\{[a-z][a-z0-9_]{0,39}\}/g, null, null, 0);
@@ -84,29 +95,44 @@ export function detectDetails(text: string, context: DetailContext = {}, setting
 
   const customer = context.customer || {};
   if (on('ticket')) phrases([context.ticket], 'ticket', placeholderFor('ticket'), 2);
-  if (on('name')) phrases([[clean(customer.first_name), clean(customer.last_name)].filter(Boolean).join(' '), customer.first_name, customer.last_name], 'name', placeholderFor('name'), 2);
+  if (on('name')) {
+    // {name} is filled with the first name when the template is used, so a
+    // surname gets its own placeholder: "Dear Mr Lee" must not become "Dear Mr John".
+    const first = clean(customer.first_name), last = clean(customer.last_name);
+    if (first && last) phrases([`${first} ${last}`], 'name', '{name} {last_name}', 2, 2, false, writtenAsName);
+    phrases([first], 'name', placeholderFor('name'), 2, 2, false, writtenAsName);
+    phrases([last], 'name', '{last_name}', 2, 2, false, writtenAsName);
+  }
   if (on('email')) phrases([customer.email], 'email', placeholderFor('email'), 2, 5);
   if (on('phone')) phrases([customer.mobile], 'phone', placeholderFor('phone'), 2, 6);
-  if (on('username')) phrases([customer.username], 'username', placeholderFor('username'), 2, 3);
-  if (on('brand')) phrases([context.brand], 'brand', placeholderFor('brand'), 2);
+  // A username is matched exactly as stored. One that reads as an ordinary
+  // word ("bonus") counts only right after a word such as "username".
+  if (on('username')) phrases([customer.username], 'username', placeholderFor('username'), 2, 3, true,
+    (value, start) => /[^\p{L}]/u.test(value) || USERNAME_WORDS.test(text.slice(Math.max(0, start - 40), start)));
+  // Exactly as the brand writes it: "Lucky" the casino, not "feeling lucky".
+  if (on('brand')) phrases([context.brand], 'brand', placeholderFor('brand'), 2, 2, true);
   if (on('agent')) {
     const agents = (context.agents || []).map(clean).filter(Boolean).slice(0, 500);
-    phrases(agents.filter(name => name.includes(' ')), 'agent', placeholderFor('agent'), 2, 3);
+    phrases(agents.filter(name => name.includes(' ')), 'agent', placeholderFor('agent'), 2, 3, false, writtenAsName);
     // A first name counts only when it is a line by itself: the sign-off.
     for (const first of new Set(agents.map(name => name.split(' ')[0]).filter(name => name.length >= 2)))
-      add(new RegExp(`(?<=^[ \\t]*)${escape(first)}(?=[ \\t]*[,.!]?[ \\t]*\\r?$)`, 'gimu'), placeholderFor('agent'), 'agent', 2);
+      add(new RegExp(`(?<=^[ \\t]*)${escape(first)}(?=[ \\t]*[,.!]?[ \\t]*\\r?$)`, 'gimu'), placeholderFor('agent'), 'agent', 2, writtenAsName);
   }
   for (const shape of SHAPES) if (on(shape.detail)) add(shape.pattern, placeholderFor(shape.detail), shape.detail, shape.rank);
 
   // Anything that touches a phrase the brand always keeps stays as written.
+  // Words are matched whole ("win" does not keep "Edwin"); a web address also
+  // keeps every link that contains it.
   const kept: [number, number][] = [];
-  for (const phrase of new Set(settings.keep.slice(0, MAX_PHRASES).map(clean).filter(p => p.length >= 3)))
-    for (const match of text.matchAll(new RegExp(phrase.split(' ').map(escape).join('\\s+'), 'giu')))
-      kept.push([match.index, match.index + match[0].length]);
+  for (const phrase of new Set(settings.keep.slice(0, MAX_PHRASES).map(clean).filter(p => p.length >= 3))) {
+    const pattern = /[./:@]/.test(phrase) ? phrase.split(' ').map(escape).join('\\s+') : phrasePattern(phrase);
+    for (const match of text.matchAll(new RegExp(pattern, 'giu'))) kept.push([match.index, match.index + match[0].length]);
+  }
 
   // Earliest first; at the same start the longest wins, then the lower rank.
   found.sort((a, b) => a.start - b.start || b.end - a.end || a.rank - b.rank);
   const segments: Segment[] = [];
+  const numbered = new Map<string, Map<string, string>>();
   let at = 0;
   const plain = (value: string) => {
     if (!value) return;
@@ -115,10 +141,18 @@ export function detectDetails(text: string, context: DetailContext = {}, setting
   };
   for (const item of found) {
     if (item.start < at) continue;
-    if (!item.placeholder || !item.detail) { plain(text.slice(at, item.end)); at = item.end; continue; }
-    if (kept.some(([start, end]) => item.start < end && start < item.end)) { plain(text.slice(at, item.end)); at = item.end; continue; }
+    const blocked = !item.placeholder || !item.detail || kept.some(([start, end]) => item.start < end && start < item.end);
+    if (blocked) { plain(text.slice(at, item.end)); at = item.end; continue; }
     plain(text.slice(at, item.start));
-    segments.push({ original: text.slice(item.start, item.end), placeholder: item.placeholder, detail: item.detail });
+    const original = text.slice(item.start, item.end);
+    let placeholder = item.placeholder!;
+    if (!AUTOFILLED.has(item.detail!)) {
+      const seen = numbered.get(placeholder) ?? numbered.set(placeholder, new Map()).get(placeholder)!;
+      const same = original.toLowerCase().replace(/\s+/g, ' ');
+      if (!seen.has(same)) seen.set(same, seen.size ? `${placeholder.slice(0, -1)}_${seen.size + 1}}` : placeholder);
+      placeholder = seen.get(same)!;
+    }
+    segments.push({ original, placeholder, detail: item.detail! });
     at = item.end;
   }
   plain(text.slice(at));

@@ -1,19 +1,25 @@
 import { describe, expect, it } from 'bun:test';
-import { detectDetails, replacedText, type Segment, type TemplateRuleSettings } from './lib/template-details.js';
+import { detectDetails, replacedText, type DetailContext, type Segment, type TemplateRuleSettings } from './lib/template-details.js';
 
 const context = { ticket: 'TK-123', customer: { first_name: 'Ann', last_name: 'Lee', email: 'ann@example.com', mobile: '+358 40 123 4567', username: 'annie77' },
   brand: 'Space Casino', agents: ['Jodi Smith', 'Max Power'] };
 const settings = (s: Partial<TemplateRuleSettings> = {}): TemplateRuleSettings => ({ disabled: [], keep: [], replace: [], ...s });
-const run = (text: string, s: Partial<TemplateRuleSettings> = {}, c = context) => replacedText(detectDetails(text, c, settings(s)));
+const run = (text: string, s: Partial<TemplateRuleSettings> = {}, c: DetailContext = context) => replacedText(detectDetails(text, c, settings(s)));
 const changes = (segments: Segment[]) => segments.flatMap(s => 'text' in s ? [] : [[s.original, s.placeholder]]);
 
 describe('details known from the ticket', () => {
   it('replaces the customer, ticket, brand and agent', () => {
-    expect(run('Hi Ann Lee, about TK-123 at Space Casino.\n\nKind regards,\nJodi')).toBe('Hi {name}, about {ticket} at {brand}.\n\nKind regards,\n{agent}');
+    expect(run('Hi Ann Lee, about TK-123 at Space Casino.\n\nKind regards,\nJodi')).toBe('Hi {name} {last_name}, about {ticket} at {brand}.\n\nKind regards,\n{agent}');
     expect(run('Dear Ann, your user annie77 is active. Max Power will call +358 40 123 4567.')).toBe('Dear {name}, your user {username} is active. {agent} will call {phone}.');
   });
   it('matches whole words only, in any case', () => {
-    expect(run('Annex for ANN and the Leeds office')).toBe('Annex for {name} and the Leeds office');
+    expect(run('Annex for ANN and the Leeds office, TK-123 or tk-123')).toBe('Annex for {name} and the Leeds office, {ticket} or {ticket}');
+  });
+  it('a name that is also an ordinary word is replaced only when written with a capital', () => {
+    const will = { ...context, customer: { first_name: 'Will', last_name: 'Hope' } };
+    expect(run('Dear Will, we will pay and hope it helps. Mr HOPE agreed.', {}, will)).toBe('Dear {name}, we will pay and hope it helps. Mr {last_name} agreed.');
+    const can = { ...context, customer: { first_name: 'Jan', last_name: 'van Dijk' } };
+    expect(run('Dear Mr van Dijk, jan is short for January.', {}, can)).toBe('Dear Mr {last_name}, jan is short for January.');
   });
   it('an agent first name is replaced only as a sign-off line', () => {
     expect(run('Max bet is 5 spins.\nMax,')).toBe('Max bet is 5 spins.\n{agent},');
@@ -28,7 +34,7 @@ describe('details known from the ticket', () => {
 
 describe('details recognised by shape', () => {
   it('emails and links, without the sentence punctuation', () => {
-    expect(run('Mail help@site.test or see https://site.test/a?b=1. Also www.site.test/x, ok?')).toBe('Mail {email} or see {link}. Also {link}, ok?');
+    expect(run('Mail help@site.test or see https://site.test/a?b=1. Also www.site.test/x, ok?')).toBe('Mail {email} or see {link}. Also {link_2}, ok?');
   });
   it('money amounts', () => {
     for (const amount of ['€50', '50 €', '50 EUR', '$1,200.00', 'MXN 500', '1.200,50 €', '20 euros', '500 pesos', '£5'])
@@ -41,8 +47,25 @@ describe('details recognised by shape', () => {
     expect(run('You may 2 times retry')).toBe('You may 2 times retry');
   });
   it('phone numbers and references', () => {
-    expect(run('Call +52 55 1234 5678 about PAY-88213X or 1234567890')).toBe('Call {phone} about {reference} or {reference}');
+    expect(run('Call +52 55 1234 5678 about PAY-88213X or 1234567890')).toBe('Call {phone} about {reference} or {reference_2}');
     expect(run('BONUS and WELCOME2 stay, as does 12345')).toBe('BONUS and WELCOME2 stay, as does 12345');
+  });
+  it('a range of numbers or dates is not one reference', () => {
+    expect(run('Deposit between 20 - 5000 EUR this week')).toBe('Deposit between 20 - {amount} this week');
+    expect(run('Valid 2026-12-18 - 2026-12-31 only')).toBe('Valid {date} - {date_2} only');
+    expect(run('Call 555 1234 or ref 1234 5678-90')).toBe('Call 555 1234 or ref {reference}');
+  });
+  it('different values of one kind get their own placeholder; the same value shares one', () => {
+    expect(run('You deposited €50 and received €20 bonus on 12/03/2026, paid 14/03/2026. The €50 is yours.'))
+      .toBe('You deposited {amount} and received {amount_2} bonus on {date}, paid {date_2}. The {amount} is yours.');
+    expect(run('Hi Ann and Ann')).toBe('Hi {name} and {name}');
+    expect(run('Play Big Bass Splash or Book of Dead', { replace: [{ phrase: 'Big Bass Splash', placeholder: 'game' }, { phrase: 'Book of Dead', placeholder: 'game' }] })).toBe('Play {game} or {game_2}');
+  });
+  it('a username or brand that is an ordinary word is replaced only where it is clearly meant', () => {
+    const bonus = { ...context, brand: 'Lucky', customer: { username: 'bonus' } };
+    expect(run('Your bonus is active. Your username is bonus. Welcome to Lucky, feeling lucky today?', {}, bonus))
+      .toBe('Your bonus is active. Your username is {username}. Welcome to {brand}, feeling lucky today?');
+    expect(run('annie77 and Annie77')).toBe('{username} and Annie77');
   });
   it('leaves placeholders already in the text alone', () => {
     expect(run('Hi {name}, ref {transaction_reference} for Ann')).toBe('Hi {name}, ref {transaction_reference} for {name}');
@@ -59,6 +82,11 @@ describe('brand settings', () => {
       .toBe('{name}, play {game} at https://spacecasino.com/games/big-bass-splash or see {link}');
     expect(run(text, { keep: ['Big Bass Splash', 'spacecasino.com/games'], replace: [{ phrase: 'Big Bass', placeholder: 'game' }] }))
       .toBe('{name}, play Big Bass Splash at https://spacecasino.com/games/big-bass-splash or see {link}');
+  });
+  it('a kept word is matched whole, so it does not keep longer words that contain it', () => {
+    const edwin = { ...context, customer: { first_name: 'Edwin', email: 'edwin@mail.test' } };
+    expect(run('Hi Edwin, we wrote to edwin@mail.test. You win!', { keep: ['win'] }, edwin)).toBe('Hi {name}, we wrote to {email}. You win!');
+    expect(run('Hi Edwin, we wrote to edwin@mail.test.', { keep: ['mail.test'] }, edwin)).toBe('Hi {name}, we wrote to edwin@mail.test.');
   });
   it('nothing inside a kept link is replaced', () => {
     expect(run('See https://spacecasino.com/games/ann/50', { keep: ['spacecasino.com'] })).toBe('See https://spacecasino.com/games/ann/50');
