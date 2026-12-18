@@ -335,3 +335,26 @@ textarea.form-input{resize:vertical;min-height:72px;border-radius:var(--r2)}
 .reply-preview-skip{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--ink2);min-height:32px}
 .reply-preview-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:14px}
 @media (max-width:520px){.reply-preview-actions .btn{flex:1 1 100%;justify-content:center;min-height:44px}}
+
+/* Save as template: the list of details swapped for placeholders. */
+.tpl-change-list{list-style:none;margin:0;padding:0;border:1px solid var(--rule);border-radius:8px;max-height:190px;overflow:auto}
+.tpl-change{display:flex;align-items:center;gap:10px;padding:6px 10px;font-size:12px}
+.tpl-change + .tpl-change{border-top:1px solid var(--rule)}
+.tpl-change-text{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--ink2)}
+.tpl-change-original{color:var(--ink);font-weight:600}
+.tpl-change.is-kept code{text-decoration:line-through}
+.tpl-change-context{color:var(--ink3);white-space:pre-wrap}
+.tpl-change-arrow{display:block}
+.tpl-change .btn{flex:none}
+.tpl-change-note{font-size:12px;color:var(--ink2);margin:8px 0 0;line-height:1.5}
+
+/* Configuration: Template Rules. */
+.template-rules-page{overflow:auto}
+.template-rules-heading{font-size:14px;margin:22px 20px 0}
+.template-rules-list{list-style:none;margin:8px 20px;padding:0;border:1px solid var(--rule);border-radius:8px;max-width:640px}
+.template-rules-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;font-size:13px;overflow-wrap:anywhere}
+.template-rules-list li + li{border-top:1px solid var(--rule)}
+.template-rules-empty{color:var(--ink3)}
+.template-rules-add{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:8px 20px;max-width:640px}
+.template-rules-add .form-row{flex:1;min-width:180px;margin:0}
+.template-rules-result{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;padding:10px;border:1px solid var(--rule);border-radius:8px;font:inherit;color:var(--ink)}
