@@ -21,6 +21,7 @@ import { showModal, closeModal } from '../core/modal.js';
 import { mountComposer, disposeComposer, getHtml, getPlainText, setText, insertAtCursor } from './composer.js';
 import { filterTemplates, templateCategories, templateCategory } from './template-search.js';
 import { favouriteButton, favouriteStatus } from './template-favourites.js';
+import { buildText, changeGroups, sameText } from './template-changes.js';
 import { TRANSLATOR_LANGS } from '../ai/languages.js';
 
 export function renderTemplates() {
@@ -120,6 +121,7 @@ function tplFormBody(t) {
       <select class="form-input" id="tpl-language"><option value="">Any language</option>${TRANSLATOR_LANGS.map(l => `<option value="${window.escAttr(l)}" ${l === t?.language ? 'selected' : ''}>${window.escHtml(l)}</option>`).join('')}</select>
       <div style="font-size:11px;color:var(--ink3);margin-top:4px">Templates in the customer's language are listed first when an agent inserts a template.</div>
     </div>
+    ${t?.segments ? `<div class="form-row tpl-changes" id="tpl-changes">${tplChangesHtml()}</div>` : ''}
     <div class="form-row">
       <label class="form-label">Body</label>
       <div id="compose-template-editor" data-rich="1" style="min-height:160px"></div>
@@ -128,6 +130,81 @@ function tplFormBody(t) {
       </div>
       <div id="tpl-editor-status" role="status" style="font-size:12px;margin-top:8px">Loading editor…</div>
     </div>`;
+}
+
+// ─── Saving a reply as a template ────────────────────────────────────────────
+// The API swaps personal details for placeholders by rule (no AI). The agent
+// sees each swap and can turn it back. `seedState` belongs to the open editor.
+const EDITOR = 'template-editor';
+let seedState = null;
+
+function tplChangesHtml() {
+  const state = seedState;
+  if (!state) return '';
+  const esc = window.escHtml;
+  const groups = changeGroups(state.segments);
+  const rows = groups.map((group, index) => {
+    const kept = state.kept.has(group.key);
+    return `<li class="tpl-change${kept ? ' is-kept' : ''}">
+      <span class="tpl-change-text"><span class="tpl-change-original">${esc(group.original)}</span>
+        <span class="tpl-change-arrow">${kept ? 'kept, not replaced with' : 'replaced with'}</span>
+        <code>${esc(group.placeholder)}</code>${group.count > 1 ? ` <span class="tpl-change-count">(${group.count} places)</span>` : ''}</span>
+      <button type="button" class="btn btn-sm" data-action="templates.keepChange" data-index="${index}" aria-pressed="${kept}" ${state.busy ? 'disabled' : ''}>${kept ? 'Replace again' : 'Keep original'}</button>
+    </li>`;
+  }).join('');
+  return `<div class="form-label" id="tpl-changes-label">Details replaced</div>
+    ${groups.length ? `<ul class="tpl-change-list" aria-labelledby="tpl-changes-label">${rows}</ul>`
+      : state.rewritten ? '' : '<p class="tpl-change-note">No personal details were found. Read the text before saving.</p>'}
+    ${state.note ? `<p class="tpl-change-note" role="status">${esc(state.note)}</p>` : ''}
+    <p class="tpl-change-note">${can('tools.ai') ? `<button type="button" class="btn btn-sm" data-action="templates.tidyAi" ${state.busy ? 'disabled' : ''}>Tidy with AI</button> Optional. Rewrites the text with AI and uses AI credit. ` : ''}${can('admin.inboxes') ? 'Change what is replaced in Configuration, Template Rules.' : ''}</p>`;
+}
+
+function tplPaintChanges(focusIndex) {
+  const host = document.getElementById('tpl-changes');
+  if (!host) return;
+  host.innerHTML = tplChangesHtml();
+  if (focusIndex !== undefined) host.querySelector(`[data-action="templates.keepChange"][data-index="${focusIndex}"]`)?.focus();
+}
+
+function tplKeepChange(index) {
+  const state = seedState;
+  if (!state || state.busy || !document.getElementById('tpl-changes')) return;
+  const group = changeGroups(state.segments)[index];
+  if (!group) return;
+  // Rebuilding the text would throw away what the agent has typed since.
+  if (!sameText(getPlainText(EDITOR), state.built)) {
+    state.note = 'You have edited the text, so this list can no longer change it. Make the change in the text below.';
+    tplPaintChanges(index);
+    return;
+  }
+  if (state.kept.has(group.key)) state.kept.delete(group.key); else state.kept.add(group.key);
+  state.built = buildText(state.segments, state.kept);
+  state.note = '';
+  setText(EDITOR, state.built);
+  tplPaintChanges(index);
+}
+
+async function tplTidyAi() {
+  const state = seedState;
+  if (!state || state.busy || !can('tools.ai') || !document.getElementById('tpl-changes')) return;
+  const workspace = getWorkspaceId(), jwt = getJwt();
+  state.busy = true;
+  state.note = 'Tidying with AI…';
+  tplPaintChanges();
+  try {
+    const result = await callClaude({ action: 'generic_template', ticketId: state.ticketUuid,
+      messages: [{ role: 'user', content: state.source }], maxTokens: 2048, replyFormat: true });
+    if (seedState !== state || workspace !== getWorkspaceId() || jwt !== getJwt()) return;
+    if (!result.text.trim()) throw new Error('No template was generated');
+    setText(EDITOR, result.text);
+    Object.assign(state, { segments: [], built: result.text, rewritten: true,
+      note: ['Rewritten with AI. Read it before saving.', ...(result.data?.internal?.notes || [])].join(' ') });
+    state.kept.clear();
+  } catch (error) {
+    if (seedState === state) state.note = `AI could not tidy this template: ${error?.message || 'please try again'}. The text below is unchanged.`;
+  } finally {
+    if (seedState === state) { state.busy = false; tplPaintChanges(); }
+  }
 }
 
 function tplNextId() {
@@ -169,6 +246,8 @@ function tplOpen(t, seed = null) {
   let saving = false;
   disposeComposer(editorId);
   const initial = t || seed;
+  seedState = seed?.segments ? { segments: seed.segments, kept: new Set(), built: seed.text, source: seed.source,
+    ticketUuid: seed.ticketUuid, note: '', busy: false, rewritten: false } : null;
   showModal(t ? `Edit ${t.id}` : 'New template', tplFormBody(initial), async () => {
     if (!ready || saving || workspace !== getWorkspaceId() || jwt !== getJwt()) return;
     const name = document.getElementById('tpl-name').value.trim();
@@ -247,13 +326,12 @@ export async function saveReplyAsTemplate(ticketId, messageIndex) {
   generatingTemplate = true;
   const buttons = [...document.querySelectorAll('[data-action="td.saveTemplate"]')];
   buttons.forEach(button => { button.disabled = true; button.textContent = 'Preparing template…'; });
-  showToast('Preparing a reusable template…', 'info');
   try {
-    const result = await callClaude({ action: 'generic_template', ticketId: ticket._uuid,
-      messages: [{ role: 'user', content: text }], maxTokens: 2048, replyFormat: true });
+    // Built-in rules, no AI: the API swaps personal details for placeholders.
+    const source = text.slice(0, 20000);
+    const result = await apiPost('/api/v1/template-rules/preview', { text: source, ticketId: ticket._uuid });
     if (workspace !== getWorkspaceId() || jwt !== getJwt() || CURRENT_TICKET !== ticketId) return;
-    if (!result.text.trim()) throw new Error('No template was generated. Please try again.');
-    tplOpen(null, { name: '', category: 'General', text: result.text, notes: result.data?.internal?.notes || [] });
+    tplOpen(null, { name: '', category: 'General', text: result.text, segments: result.segments || [], source, ticketUuid: ticket._uuid });
   } catch (error) {
     if (workspace === getWorkspaceId() && jwt === getJwt()) showToast(error.message || 'Could not prepare a template.', 'error');
   } finally {
@@ -296,6 +374,8 @@ registerActions({
   'templates.variable': (ds) => {
     if (['name', 'ticket', 'brand', 'agent'].includes(ds.variable)) insertAtCursor('template-editor', `{${ds.variable}}`);
   },
+  'templates.keepChange': (ds) => tplKeepChange(Number(ds.index)),
+  'templates.tidyAi':    () => tplTidyAi(),
   'templates.new':       () => tplNew(),
   'templates.edit':      (ds) => tplEdit(ds.tplId),
   'templates.duplicate': (ds) => tplDuplicate(ds.tplId),

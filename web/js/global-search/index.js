@@ -48,6 +48,7 @@ export const SEARCH_PAGES = [
   {p:'business-hours', l:'Business Hours'},
   {p:'assignment-rules', l:'Assignment Rules'},
   {p:'triage-rules', l:'Triage Rules'},
+  {p:'template-rules', l:'Template Rules'},
   {p:'csat',      l:'CSAT Surveys'},
   {p:'templates', l:'Response Templates'},
   {p:'macros',    l:'Macros'},

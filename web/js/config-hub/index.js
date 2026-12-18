@@ -36,6 +36,8 @@ const GROUPS = [
     items: [
       { page:'templates',        label:'Templates',         summary:'Reusable reply snippets agents can drop into customer responses.',
         icon:'<rect x="2" y="1.5" width="9" height="10" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M4 4.5h5M4 6.5h5M4 8.5h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>' },
+      { page:'template-rules',   label:'Template Rules',    summary:'Choose which details Save as template swaps for placeholders, and what it always keeps. No AI needed.', adminOnly:true,
+        icon:'<rect x="2" y="1.5" width="9" height="10" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M4 4.5h2M4 8.5h2M7.5 4.5l1.5 2-1.5 2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>' },
       { page:'macros',           label:'Macros',            summary:'One-click actions that update, reply to, and resolve tickets together.',
         icon:'<path d="M6.5 1.5l-3 5h2.5l-1 4.5 4-5.5h-2.5l1-4z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>' },
       { page:'ticket-templates', label:'Ticket Templates',  summary:'Pre-filled new-ticket forms for common, repeatable request types.',

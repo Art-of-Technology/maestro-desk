@@ -111,6 +111,8 @@ export const GUIDE_STEPS = [
       'Insert response adds the template to your existing draft. Remove duplicate greetings or outdated text, then reread the whole reply. Inserting a response does not send it.',
       'The person, number sign, building and headset icons below the editor insert Customer name, Ticket ID, Brand and Agent name at the cursor. Hover over a button to see its label. These insert available values directly; typing a token yourself does not automatically fill it. Replies containing unfilled placeholders are blocked.',
       'If a preview reports an unfilled field in formatting or links, ask a template editor to fix it.',
+      'Admins can turn a good reply into a template with Save as template, on a sent reply or below the Reply composer. Personal details such as the customer’s name, amounts, dates, references and links are swapped for placeholders by your brand’s rules; no AI is used. “Details replaced” lists every swap: choose Keep original to put one back, for example a game name or game link the template should always show. Read the whole text for one-off promises before saving. Tidy with AI is optional and uses AI credit.',
+      'Admins choose what is swapped under Configuration → Template Rules: switch a built-in detail off, add words, phrases or web addresses to always keep, or add your own phrases to replace.',
     ],
     permissions: ['tickets.reply'],
   },
