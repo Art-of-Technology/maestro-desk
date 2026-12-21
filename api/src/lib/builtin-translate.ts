@@ -20,6 +20,7 @@ const LANGUAGE_CODES: Partial<Record<SupportedLanguage, string>> = {
 // once is treated as down, so callers can report the failure promptly.
 const LANGUAGES_TTL_MS = 10 * 60 * 1000, LANGUAGES_RETRY_MS = 30 * 1000, TIMEOUT_MS = 20000, LANGUAGES_TIMEOUT_MS = 2000;
 const MAX_TEXTS = 80, MAX_CHARS = 40000;
+const MIN_PASSAGE_CHARS = 40;
 let loaded: { at: number; ttl: number; pairs: Set<string> } | null = null;
 let loading: Promise<Set<string>> | null = null;
 
@@ -101,11 +102,11 @@ export const builtinTranslate = {
       // Names in greetings can look like another language. Only formatted
       // fragments share context; independent subjects/footers must not do so.
       if (fragmented && !isLanguage(source)) {
-        const passages = texts.flatMap((text, i) => text.trim().length >= 40 ? [own[i]] : []);
+        const passages = texts.flatMap((text, i) => text.trim().length >= MIN_PASSAGE_CHARS ? [own[i]] : []);
         const context = new Set(passages);
         const language = context.size === 1 ? passages[0] : undefined;
         if (isLanguage(language)) {
-          texts.forEach((text, i) => { if (text.trim().length < 40) own[i] = language; });
+          texts.forEach((text, i) => { if (text.trim().length < MIN_PASSAGE_CHARS) own[i] = language; });
         }
       }
       const known = new Set(own.filter(isLanguage));
