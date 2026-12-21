@@ -62,6 +62,17 @@ test('previews the exact subject as text and preserves it when sending or improv
   expect((await pending).subjectTranslation).toEqual(subjectTranslation);
 });
 
+test('mixed source languages use an accurate translation-back heading', async () => {
+  const pending = preview.confirmTranslatedReply({ ...translated, subjectTranslation: { original: 'Account update', text: 'Cuenta' } },
+    hooks({ writtenLanguage: 'Spanish', subjectWrittenLanguage: 'English', translateBack: async () => ({ translation: 'Subject (English): Account update\n\nMessage (Spanish): Hola' }) }));
+  await tick();
+  expect(html).toContain('Translated back for checking');
+  expect(html).toContain('Subject (English): Account update');
+  expect(html).not.toContain('Translated back into Spanish');
+  actions['replyPreview.back']();
+  expect(await pending).toBeNull();
+});
+
 test('Back to draft, Escape and sign-out send nothing, and no key reaches the app behind', async () => {
   const back = preview.confirmTranslatedReply(translated, hooks());
   await tick(); actions['replyPreview.back']();

@@ -47,7 +47,7 @@ export function previewText(result) {
  * same language; `translateBack(text, from)` returns { translation } or
  * { error }.
  */
-export function confirmTranslatedReply(result, { improve, translateBack, writtenLanguage, freeCheck = !!result?.builtIn }) {
+export function confirmTranslatedReply(result, { improve, translateBack, writtenLanguage, subjectWrittenLanguage, freeCheck = !!result?.builtIn }) {
   if (!result?.translatedTo) return Promise.resolve(result);
   // A translation that failed a safety check is shown whatever the preference says.
   if (!replyPreviewEnabled() && !result.flagged) return Promise.resolve(result);
@@ -104,7 +104,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
           ${current.subjectTranslation ? `<div class="form-label">Subject</div><div class="reply-preview-text" id="reply-preview-subject">${esc(current.subjectTranslation.text)}</div><div class="form-label">Message</div>` : ''}
           <div class="reply-preview-text" tabindex="0">${esc(previewText(current))}</div>
           ${current.flagged ? '<p class="reply-preview-warning" role="alert">Check amounts, names and links: part of this translation did not pass an automatic check.</p>' : ''}
-          <div class="form-label" style="margin-top:14px">Translated back into ${esc(writtenLanguage || 'your language')}, so you can check the meaning</div>
+          <div class="form-label" style="margin-top:14px">${subjectWrittenLanguage && subjectWrittenLanguage !== writtenLanguage ? 'Translated back for checking' : `Translated back into ${esc(writtenLanguage || 'your language')}, so you can check the meaning`}</div>
           <div class="reply-preview-text reply-preview-back" id="reply-preview-back" role="status">${backHtml}</div>
           ${back.state === 'done' && back.flagged ? '<p class="reply-preview-warning" role="alert">The translate-back itself did not pass an automatic check, so compare amounts, names and links with care.</p>' : ''}
           <p class="reply-preview-warning" id="reply-preview-notice" role="alert" ${notice ? '' : 'hidden'}>${esc(notice)}</p>

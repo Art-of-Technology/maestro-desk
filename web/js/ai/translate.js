@@ -361,14 +361,14 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
   if (t.autoTranslateReplies && result.replyLanguage && t.subject?.trim()
     && !(t.msgs || []).some(m => ['customer', 'agent', 'ai'].includes(m.r))) {
     const original = t.subject;
-    const subjectLanguage = original.trim().length < 40
-      ? await detectLanguage(original, callClaude, true, t._uuid) : null;
+    const subjectLanguage = await detectLanguage(original, callClaude, true, t._uuid);
     const subject = await translateText(original, result.replyLanguage, callClaude,
       { source: subjectLanguage || (original.trim().length < 40 && result.translatedTo ? result.writtenLanguage : undefined) });
     if (subject.error || !subject.translation?.trim() || subject.translation.trim().length > 500 || /[\r\n]/.test(subject.translation)) {
       throw new Error('Could not translate the subject. Your draft has been kept. Try again.');
     }
     result.subjectTranslation = { original, text: subject.translation.trim() };
+    result.subjectWrittenLanguage = subjectLanguage || result.writtenLanguage || AGENT_PREFERRED_LANG;
     result.subjectFlagged = !!subject.flagged;
     result.flagged = result.flagged || result.subjectFlagged;
     result.builtIn = (!result.translatedTo || result.builtIn) && subject.builtIn;
@@ -379,6 +379,7 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
   const writtenLanguage = result.writtenLanguage || AGENT_PREFERRED_LANG;
   return confirmTranslatedReply(result, {
     writtenLanguage,
+    subjectWrittenLanguage: result.subjectWrittenLanguage,
     // Free only when our own service translated the reply out of a language
     // it recognised: then it can translate back into that language too. A
     // fallback to the reading language may not be supported by the service.
@@ -388,7 +389,7 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
     improve: async () => {
       const better = await translateReply(text, html, result.translatedTo, result.writtenLanguage, callClaude, 'ai');
       if (better.error || !better.translation?.trim()) throw new Error(better.error || 'Could not improve the translation.');
-      return { ...better, subjectTranslation: result.subjectTranslation, subjectFlagged: result.subjectFlagged,
+      return { ...better, subjectTranslation: result.subjectTranslation, subjectWrittenLanguage: result.subjectWrittenLanguage, subjectFlagged: result.subjectFlagged,
         flagged: better.flagged || result.subjectFlagged,
         translatedTo: result.translatedTo, replyLanguage: result.replyLanguage, writtenLanguage: result.writtenLanguage };
     },
@@ -396,9 +397,12 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
       const body = await translateText(translated, writtenLanguage, callClaude,
         { source: translated.length <= 600 ? from : undefined, maxTokens: 2048 });
       if (!result.subjectTranslation || !body.translation) return body;
-      const subject = await translateText(result.subjectTranslation.text, writtenLanguage, callClaude, { source: from });
+      const subject = await translateText(result.subjectTranslation.text, result.subjectWrittenLanguage, callClaude, { source: from });
       if (!subject.translation) return { error: 'Could not translate the subject back.' };
-      return { ...body, translation: `Subject: ${subject.translation}\n\n${body.translation}`, flagged: body.flagged || subject.flagged };
+      const mixed = result.subjectWrittenLanguage !== writtenLanguage;
+      return { ...body, translation: mixed
+        ? `Subject (${result.subjectWrittenLanguage}): ${subject.translation}\n\nMessage (${writtenLanguage}): ${body.translation}`
+        : `Subject: ${subject.translation}\n\n${body.translation}`, flagged: body.flagged || subject.flagged };
     },
   });
 }
