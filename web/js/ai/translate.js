@@ -137,7 +137,7 @@ export async function detectAndTranslateThread(ticketId) {
         t.subjectTranslation = subject;
         await translateMessageContent(t, subject, 'subject', target);
       }
-      // Serial messages let Original stop queued paid work, and avoid bursts.
+      // Serial messages let Original stop queued translations and avoid bursts.
       for (const [index, message] of (t.msgs || []).entries()) {
         if (!t.translateThread || target !== AGENT_PREFERRED_LANG || scope !== translationScope()) break;
         if (!['customer', 'agent', 'note', 'ai'].includes(message.r) || !String(message.t || '').trim() || hasMessageTranslation(message, target)) continue;
@@ -365,7 +365,7 @@ export async function prepareAndConfirmCustomerReply(t, text, html, { beforePrev
     writtenLanguage,
     // Free only when our own service translated the reply out of a language
     // it recognised: then it can translate back into that language too. A
-    // fallback to the reading language may be one only AI translates.
+    // fallback to the reading language may not be supported by the service.
     freeCheck: !!result.builtIn && !!result.writtenLanguage,
     // The same text into the same language, by the AI provider: nothing is
     // detected again, so the language cannot change under the agent.
@@ -442,7 +442,7 @@ export function showTranslatorModal(prefillText) {
         <span id="tx-status" style="font-family:'DM Mono',monospace;font-size:11px;color:var(--ink3)"></span>
       </div>
     </div>
-    <div style="margin-top:10px;font-size:11px;color:var(--ink3);line-height:1.5">English, Spanish and Finnish are translated by Respovia at no cost. Other languages use your workspace AI connection and credit.</div>
+    <div style="margin-top:10px;font-size:11px;color:var(--ink3);line-height:1.5">English, Spanish and Finnish are translated by Respovia without AI credit. Unsupported languages are not sent to AI automatically.</div>
   `, null, null);
 }
 

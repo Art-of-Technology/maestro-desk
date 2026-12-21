@@ -25,7 +25,7 @@ const Env = z.object({
   // the local static server; set to https://app.respovia.com in prod.
   APP_BASE_URL: z.string().url().default('http://localhost:5173')
     .transform((v) => v.replace(/\/+$/, '')),
-  ANTHROPIC_API_KEY: z.string().min(20),
+  ANTHROPIC_API_KEY: z.union([z.literal(''), z.string().min(20)]).default(''),
   // Shared secret for the Postmark inbound + bounce webhooks, sent via HTTP
   // Basic Auth (the password slot) — configure the webhook URL as
   // https://postmark:<value>@<host>/api/v1/webhooks/postmark/inbound. The
@@ -116,7 +116,7 @@ const Env = z.object({
   // GitHub-hosted runners cannot resolve the LAN-only Dokploy hostname, while
   // the production API can reach it from inside the company network.
   // Built-in translation service (translate/ in this repo). Empty = not
-  // deployed: every translation uses the AI provider, as before.
+  // deployed: built-in translation fails without contacting the AI provider.
   TRANSLATE_URL: z.string().url().or(z.literal('')).default('').transform(v => v.replace(/\/+$/, '')),
   TRANSLATE_API_KEY: z.string().default(''),
   DOKPLOY_WEB_DEPLOY_URL: z.string().url().or(z.literal('')).default(''),

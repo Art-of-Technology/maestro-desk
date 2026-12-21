@@ -703,7 +703,7 @@ function settingsLanguage() {
         </select>
       </div>
       <div style="font-size:11px;color:var(--ink3);font-family:'DM Mono',monospace;margin-top:8px">
-        Preferred language: ${AGENT_PREFERRED_LANG}. English, Spanish and Finnish are translated by Respovia; other languages use your workspace AI connection.
+        Preferred language: ${AGENT_PREFERRED_LANG}. English, Spanish and Finnish are translated by Respovia without AI credit. Unsupported languages are not sent to AI automatically.
       </div>
       <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:13px;color:var(--ink2);line-height:1.5">
         <input type="checkbox" id="set-reply-preview" data-change-action="settings.setReplyPreview" ${replyPreviewEnabled() ? 'checked' : ''} style="margin-top:3px">

@@ -355,18 +355,18 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
     expect(postmarkCalls).toBe(1);
   });
 
-  it('translates a new outbound subject and branding even when the body is already Spanish', async () => {
+  it('translates the subject and branding with zero credit and an unavailable AI provider', async () => {
     const { anthropic } = await import('./lib/anthropic.js');
-    const spy = spyOn(anthropic.messages, 'create');
+    const provider = spyOn(anthropic.messages, 'create').mockRejectedValue(new Error('AI unavailable'));
+    const { builtinTranslate } = await import('./lib/builtin-translate.js');
+    const spy = spyOn(builtinTranslate, 'translate');
     const words: Record<string,string> = { 'Need help':'Necesito ayuda', 'Welcome':'Bienvenido', 'Contact us':'Contáctenos', 'Regards, Jodi':'Saludos, Jodi' };
     const inputs: string[][] = [];
-    spy.mockImplementation((async (args: any) => {
-      const texts = JSON.parse(args.messages[0].content); inputs.push(texts);
-      expect(args.system).toContain('Spanish');
-      return { id:'email-translation-test', stop_reason:'end_turn', usage:{input_tokens:100,output_tokens:100},
-        content:[{type:'text',text:JSON.stringify(texts.map((s:string)=>words[s] || s))}] };
-    }) as any);
-    await sql`update workspaces set ai_credits_micro=1000000, logo_url='https://brand.test/logo.png' where id=${ctx.wsId}`;
+    spy.mockImplementation(async (texts, target) => {
+      inputs.push(texts); expect(target).toBe('Spanish');
+      return { texts: texts.map(s => words[s] || s), flagged: false };
+    });
+    await sql`update workspaces set ai_credits_micro=0, logo_url='https://brand.test/logo.png' where id=${ctx.wsId}`;
     const [template]=await sql`insert into email_brand_templates(workspace_id,name,header_text,footer_text,show_logo,is_default)
       values (${ctx.wsId},'Language test','Welcome','Contact us',true,true) returning id`;
     const [signature]=await sql`insert into email_signatures(workspace_id,user_id,name,body_text,is_default)
@@ -390,8 +390,21 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
       const reply=await as(`/api/v1/tickets/${inbound}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Hola',reply_language:'Spanish'})});
       expect(reply.status).toBe(201); expect(lastBody.Subject).toBe('Re: Need help');
       expect(inputs[1]).toEqual(['Welcome','Regards, Jodi','Contact us']);
+      // Neither unavailable nor flagged wrapper translations may call AI or send mail.
+      const blocked = await seedTicket(`AR-${RUN}-translation-blocked`, { email: `blocked-${RUN}@acme.test` });
+      for (const result of [null, { texts: ['Need help','Welcome','Regards, Jodi','Contact us'], flagged: true }]) {
+        spy.mockResolvedValue(result);
+        const failed = await as(`/api/v1/tickets/${blocked}/messages`, { method: 'POST',
+          body: JSON.stringify({ role: 'agent', body: 'Hola', reply_language: 'Spanish' }) });
+        expect(failed.status).toBe(502);
+        expect((await failed.json() as any).error).toContain('Your draft has been kept');
+        expect(postmarkCalls).toBe(2);
+        expect(await sql`select id from ticket_messages where ticket_id=${blocked}`).toHaveLength(0);
+      }
+      expect(provider).not.toHaveBeenCalled();
+      expect(Number((await sql`select ai_credits_micro from workspaces where id=${ctx.wsId}`)[0].ai_credits_micro)).toBe(0);
     } finally {
-      spy.mockRestore();
+      spy.mockRestore(); provider.mockRestore();
       await sql`delete from email_brand_templates where id=${template.id}`;
       await sql`delete from email_signatures where id=${signature.id}`;
     }
@@ -449,8 +462,7 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
       const rows=await sql`select model, cost_usd_micro::int as cost from ai_usage_log where workspace_id=${ctx.wsId} and created_at > now() - interval '1 minute' and model='built-in-translate'`;
       expect(rows.length).toBeGreaterThan(0); expect(rows.every(r => r.cost===0)).toBe(true);
       expect(Number((await sql`select ai_credits_micro from workspaces where id=${ctx.wsId}`)[0].ai_credits_micro)).toBe(0);
-      // A result that failed a safety check is never emailed: the provider is asked
-      // instead, and with no credit the reply is held back rather than sent wrong.
+      // A failed safety check stops delivery without calling the provider.
       built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'BAD '+t), flagged: true }));
       const other=await seedTicket(`AR-${RUN}-language-flagged`,{email:`language-flagged-${RUN}@acme.test`});
       const held=await as(`/api/v1/tickets/${other}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Su cuenta está lista.',reply_language:'Spanish'})});

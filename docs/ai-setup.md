@@ -30,9 +30,9 @@ headers. The browser does not receive the provider key.
   the customer's message as Suggested, then lists the customer's language
   first. This is done in the browser (`web/js/tickets/template-search.js`).
 
-## Translation (built-in service, provider as fallback)
+## Translation (built-in service, AI only by explicit request)
 
-Translation is tried on our own service first and only then on the AI provider.
+Translation uses our own service and needs no Anthropic key or AI credit. It never falls back to the AI provider automatically.
 
 - **Service:** `translate/` in this repo. It runs the University of Helsinki
   Opus-MT "tc-big" models (licence CC-BY 4.0, credit: Helsinki-NLP / OPUS-MT,
@@ -48,17 +48,15 @@ Translation is tried on our own service first and only then on the AI provider.
   languages, the API answers from it before any credit is reserved and logs
   `ai_usage_log` with model `built-in-translate`, cost 0. The email subject,
   header, signature and footer of a reply take the same route.
-- **Fallback:** a language that is not loaded (including Cantonese, which has
-  no model), text whose language cannot be read, an outage, or an incomplete
-  answer all fall through to the provider path unchanged, which needs credit.
-  `engine: 'ai'` skips the service on purpose ("Improve with AI").
+- **Failure:** unsupported languages, an unavailable service or incomplete output return a translation error and keep the draft. `engine: 'ai'` is the explicit paid opt-in used by "Improve with AI". Translate-back and email subject/header/signature/footer translation never opt in. Requests without a target language are rejected rather than sent to AI.
 - **Safety checks:** the service translates sentence by sentence and retries a
   line as a whole if a number or a name went missing or the length is far off.
   Web and email addresses and the brand name must also come back as written.
   A text that still fails is returned with `flagged: true`: the app warns the
-  agent, and the email subject, header, signature and footer use the provider
-  instead. The service runs a few requests at a time and answers "busy" beyond
-  that, which also falls back.
+  agent. Flagged email subject, header, signature or footer translations stop
+  the send and preserve the draft, because those parts have no preview. The
+  service runs a few requests at a time and answers "busy" beyond that; the
+  API reports a translation failure without contacting AI.
 - **Terminology:** `translate/terms.json` rewrites wording the models misread
   without context (Spanish "retiro" is read as "retreat" unless it says
   "retiro de dinero"). Add entries there, with a test in

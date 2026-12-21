@@ -536,7 +536,7 @@ export function openTicket(id) {
         <input type="checkbox" ${t.autoTranslateReplies?'checked':''} data-change-action="td.toggleAutoTranslate" data-ticket-id="${window.escAttr(id)}">
         <span>Send replies in customer language</span>
       </label>
-      <p>Saved translations are reused until sign-out. New language checks and translations use AI credit.</p>
+      <p>Saved translations are reused until sign-out. Language checks and built-in translation use no AI credit.</p>
       </div>
       </details>
       ${t.msgs.length ? `<button type="button" class="btn btn-sm ticket-jump-latest" data-action="td.jumpToLatest" data-ticket-id="${window.escAttr(id)}" aria-controls="thread-${window.escAttr(id)}">Jump to latest</button>` : ''}

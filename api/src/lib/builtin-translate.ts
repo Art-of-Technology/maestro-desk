@@ -4,7 +4,7 @@ import { detectLanguageLocal, SUPPORTED_LANGUAGES, type SupportedLanguage } from
 
 // Built-in translation: our own service (translate/ in this repo) running open
 // models. No provider, no workspace credit, and the text never leaves our
-// servers. Languages the service has not loaded keep using the AI provider.
+// servers. Unsupported languages fail without calling a paid provider.
 export const BUILT_IN_TRANSLATE_MODEL = 'built-in-translate';
 
 // Language name -> the code the translation service uses. A language works
@@ -17,7 +17,7 @@ const LANGUAGE_CODES: Partial<Record<SupportedLanguage, string>> = {
 };
 
 // The language list is a tiny lookup: a service that does not answer it at
-// once is treated as down, so callers fall back without waiting.
+// once is treated as down, so callers can report the failure promptly.
 const LANGUAGES_TTL_MS = 10 * 60 * 1000, LANGUAGES_RETRY_MS = 30 * 1000, TIMEOUT_MS = 20000, LANGUAGES_TIMEOUT_MS = 2000;
 const MAX_TEXTS = 80, MAX_CHARS = 40000;
 let loaded: { at: number; ttl: number; pairs: Set<string> } | null = null;
@@ -59,7 +59,7 @@ async function fetchPairs() {
       for (const target of item.targets) if (typeof target === 'string') pairs.add(`${item.code}>${target}`);
     }
   } catch (error) {
-    // Unreachable: treat as "no languages" briefly, so callers fall back at once.
+    // Remember an outage briefly instead of repeating the failed lookup.
     console.warn('[builtin-translate] language list unavailable:', safeError(error));
     ttl = LANGUAGES_RETRY_MS;
   }
@@ -84,7 +84,7 @@ export const builtinTranslate = {
    * Translates the texts into `target`, or returns null when the built-in
    * service cannot do this request (not configured, language not loaded,
    * source language unknown, service down, or an incomplete answer). Null
-   * means "use the AI provider instead"; it never throws.
+   * means translation is unavailable; it never calls a paid provider.
    * `flagged` is true when a safety check failed in the service (for example
    * a number missing from the result) and the reader should be warned.
    * `keep` lists phrases that must survive as written (the brand name).
@@ -127,7 +127,7 @@ export const builtinTranslate = {
       }
       return { texts: out, flagged };
     } catch (error) {
-      console.warn('[builtin-translate] falling back:', safeError(error));
+      console.warn('[builtin-translate] unavailable:', safeError(error));
       return null;
     }
   },

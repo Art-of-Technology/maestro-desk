@@ -194,10 +194,9 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     `;
     return c.json({ text: language, model: BUILT_IN_MODEL, cost_micro: 0 });
   }
-  if (input.action === 'translate' && input.targetLanguage && input.engine === 'auto') {
-    // Built in when our own service has the languages loaded: no provider
-    // call and no workspace credit. Anything it cannot do (another language,
-    // an outage) falls through to the provider below, exactly as before.
+  if (input.action === 'translate' && input.engine !== 'ai') {
+    // Only an explicit AI request may reach the paid provider.
+    if (!input.targetLanguage) return c.json({ error: 'Choose a language to translate into.' }, 400);
     const started = Date.now();
     let texts: string[] | null = [query];
     if (input.translateFormat === 'array') {
@@ -206,10 +205,11 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
         texts = Array.isArray(parsed) && parsed.length && parsed.every(item => typeof item === 'string') ? parsed as string[] : null;
       } catch { texts = null; }
     }
+    if (!texts) return c.json({ error: 'The text to translate is invalid.' }, 400);
     // The same checks as the provider path, before any text leaves the API.
     await requireAvailableWorkspace(workspaceId, accessGeneration);
     await requireTicketPrivacy(workspaceId, privacy);
-    const built = texts ? await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage, [String(privacyState.name || '')]) : null;
+    const built = await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage, [String(privacyState.name || '')]);
     if (built) {
       await requireAvailableWorkspace(workspaceId, accessGeneration);
       await requireTicketPrivacy(workspaceId, privacy);
@@ -220,6 +220,8 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
       return c.json({ text: input.translateFormat === 'array' ? JSON.stringify(built.texts) : built.texts[0],
         model: BUILT_IN_TRANSLATE_MODEL, cost_micro: 0, flagged: built.flagged });
     }
+    return c.json({ error: 'Respovia could not translate this text. Check that the translation service supports both languages, then try again. No AI credit was used.',
+      code: 'builtin_translation_unavailable' }, 503);
   }
   const search = historical ? await meaningfulReplies(workspaceId, input.ticketId!) : null;
   const previous = historical ? search : generic ? ticketContext : null;

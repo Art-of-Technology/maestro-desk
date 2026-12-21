@@ -143,7 +143,7 @@ dbTests('authenticated AI assistant', () => {
   it('accounts for drafts, summaries, translation and chat by workspace and user', async () => {
     const actions = ['draft', 'summarize', 'translate', 'chat'];
     for (const action of actions) {
-      const result = await request('/messages', { ...payload, action });
+      const result = await request('/messages', { ...payload, action, ...(action === 'translate' ? { engine: 'ai' } : {}) });
       expect(result.status).toBe(200);
       expect((await result.json() as { text: string }).text).toBe('Test response');
     }
@@ -188,7 +188,7 @@ dbTests('authenticated AI assistant', () => {
     expect((await request('/messages', { ...payload, action: 'detect_language' }, otherWorkspaceId)).status).toBe(403);
   });
 
-  it('translates on the built-in service with no provider call and no credit, and falls back when it cannot', async () => {
+  it('translates with zero credit and never calls AI unless explicitly requested', async () => {
     const { builtinTranslate } = await import('./lib/builtin-translate.js');
     const built = spyOn(builtinTranslate, 'translate');
     const translate = (extra: Record<string, unknown>, content = 'Hola, necesito ayuda con mi retiro.') =>
@@ -216,24 +216,29 @@ dbTests('authenticated AI assistant', () => {
       expect((await translate({ targetLanguage: 'English' })).status).toBe(200);
       expect((await request('/messages', { ...payload, action: 'translate', targetLanguage: 'English' }, otherWorkspaceId)).status).toBe(403);
 
-      // What the built-in service cannot do goes to the provider, exactly as before.
+      // Unsupported pairs and outages must not reach AI, even with credit available.
       built.mockImplementation(async () => null);
-      expect((await translate({ targetLanguage: 'German' })).status).toBe(402);
-      await sql`update workspaces set ai_credits_micro = 1000000 where id = ${workspaceId}`;
-      createSpy.mockImplementation(async () => response);
-      const fallback = await translate({ targetLanguage: 'German' });
-      expect((await fallback.json() as { model: string }).model).toBe('claude-sonnet-4-6');
-      expect(createSpy).toHaveBeenCalledTimes(1);
-      // A malformed array is not sent to the built-in service.
+      for (const credit of [0, 1000000]) {
+        await sql`update workspaces set ai_credits_micro = ${credit} where id = ${workspaceId}`;
+        for (const targetLanguage of ['German', 'Spanish']) {
+          const failed = await translate({ targetLanguage });
+          expect(failed.status).toBe(503);
+          expect((await failed.json() as any).code).toBe('builtin_translation_unavailable');
+        }
+        expect(await balance()).toBe(credit);
+      }
+      expect(createSpy).not.toHaveBeenCalled();
       built.mockClear();
-      await translate({ targetLanguage: 'English', translateFormat: 'array' }, '{"not":"an array"}');
+      expect((await translate({ targetLanguage: 'English', translateFormat: 'array' }, '{"not":"an array"}')).status).toBe(400);
+      expect((await translate({})).status).toBe(400);
       expect(built).not.toHaveBeenCalled();
-      // 'Improve with AI' goes straight to the provider; without a target language nothing changes.
-      built.mockImplementation(async (texts: string[]) => ({ texts, flagged: false }));
-      await translate({ targetLanguage: 'English', engine: 'ai' });
-      await translate({});
+      expect(createSpy).not.toHaveBeenCalled();
+      // The explicit paid option still uses the provider and normal billing.
+      createSpy.mockImplementation(async () => response);
+      expect((await translate({ targetLanguage: 'English', engine: 'ai' })).status).toBe(200);
       expect(built).not.toHaveBeenCalled();
-      expect(createSpy).toHaveBeenCalledTimes(4);
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(await balance()).toBe(1000000 - cost);
       // Unknown languages are refused.
       expect((await translate({ targetLanguage: 'Klingon' })).status).toBe(400);
       const status = await (await app.request('/api/v1/ai/status', { headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': workspaceId } })).json() as { builtin_translation: string[] };
