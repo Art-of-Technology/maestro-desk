@@ -53,9 +53,8 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
   if (!replyPreviewEnabled() && !result.flagged) return Promise.resolve(result);
   open?.finish(null);
   return new Promise(resolve => {
-    // Translating back is automatic only when the caller knows it is free
-    // (our own service handles both languages). Otherwise it would spend AI
-    // credit, so the agent asks for it.
+    // Automatically check supported pairs; other pairs can be tried manually.
+    // Translate-back never falls back to paid AI.
     let current = result, busy = false, round = 0, back = { state: freeCheck ? 'loading' : 'ask' }, notice = '';
     const returnFocus = document.activeElement;
     const layer = document.createElement('div');
@@ -92,7 +91,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
       const canImprove = can('tools.ai') && current.builtIn;
       const backHtml = back.state === 'done' ? esc(back.text)
         : back.state === 'loading' ? '<em>Translating back…</em>'
-        : back.state === 'ask' ? `<button type="button" class="btn btn-sm" data-action="replyPreview.check" ${can('tools.ai') ? '' : 'disabled'}>Translate back to check</button> <span class="reply-preview-hint">Uses AI credit for this language.</span>`
+        : back.state === 'ask' ? `<button type="button" class="btn btn-sm" data-action="replyPreview.check" ${can('tools.ai') ? '' : 'disabled'}>Translate back to check</button> <span class="reply-preview-hint">Uses built-in translation without AI credit.</span>`
         : '<em>Could not translate it back. You can still send, or go back to your draft.</em>';
       layer.innerHTML = `
         <div class="modal modal-lg" id="reply-preview" role="dialog" aria-modal="true" aria-labelledby="reply-preview-title" tabindex="-1">
@@ -154,9 +153,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
         busy = false;
         if (failure) { notice = failure + ' The translation above is unchanged.'; paint(); return; }
         current = better;
-        // A free check is repeated for the new text. A paid one is never
-        // repeated by itself: the agent asks again, and any check still on
-        // its way for the old text is dropped.
+        // Recheck known supported pairs; drop any result for the old text.
         if (freeCheck) void check();
         else { ++round; back = { state: 'ask' }; paint(); }
       },

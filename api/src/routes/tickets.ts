@@ -992,7 +992,7 @@ tickets.post('/:id/messages', async (c) => {
         subject: originalSubject, translate: emailTranslator(workspaceId, userId, input.reply_language) });
     } catch (error) {
       console.warn('[agent-reply] email translation failed:', safeError(error));
-      return c.json({ error: 'Could not translate the email subject, header or footer. Your draft has been kept. Check AI credit and try again.' }, 502);
+      return c.json({ error: 'Respovia could not safely translate the email subject, header, signature or footer. Your draft has been kept. Check the translation service and saved email wording, then try again.' }, 502);
     }
   }
 

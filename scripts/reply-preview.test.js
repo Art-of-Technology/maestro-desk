@@ -127,13 +127,13 @@ test('Improve with AI is hidden without the AI permission', async () => {
   actions['replyPreview.back'](); await pending;
 });
 
-test('a language only AI translates is not translated back until the agent asks', async () => {
+test('a pair not known to be supported can be checked manually without claiming to spend credit', async () => {
   // Also when the reply was translated for free but the language to check in is not known to be.
   const unknown = preview.confirmTranslatedReply(translated, hooks({ freeCheck: false }));
   await tick();
   expect(backs).toBe(0); expect(html).toContain('Translate back to check');
   actions['replyPreview.back'](); await unknown;
-  // A paid check the agent asked for is not repeated by itself after Improve with AI.
+  // A manual check is not repeated by itself after Improve with AI.
   backs = 0;
   const paid = preview.confirmTranslatedReply(translated, hooks({ freeCheck: false }));
   await tick(); actions['replyPreview.check'](); await tick();
@@ -147,7 +147,7 @@ test('a language only AI translates is not translated back until the agent asks'
   await tick();
   expect(backs).toBe(0);
   expect(html).toContain('Translate back to check');
-  expect(html).toContain('Uses AI credit');
+  expect(html).toContain('without AI credit');
   actions['replyPreview.check'](); await tick();
   expect(backs).toBe(1);
   expect(html).toContain('BACK Hola');
