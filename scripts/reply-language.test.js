@@ -30,6 +30,22 @@ const tx = await import('../web/js/ai/translate.js');
 const fixture = () => ({ id:'T1', _uuid:'ticket-1', _detailLoaded:true, msgs:[{ _uuid:'m1',r:'customer',t:'Necesito ayuda con mi cuenta' }] });
 beforeEach(() => { scope='user:workspace'; answer='Spanish'; failure=false; release=null; calls=0; cacheOptions.length=0; requests.length=0; storage.clear(); tickets.length=0; customers.length=0; labels.clear(); });
 
+test('first outbound subject is previewed, translated back and retained when improving the body', async () => {
+  answer = 'English'; previewAnswer = result => result;
+  const ticket = { subject: 'Account update', msgs: [{ r: 'note', t: 'Internal only' }], autoTranslateReplies: true, customerLanguageManual: true, detectedCustomerLang: 'Spanish' };
+  const result = await tx.prepareAndConfirmCustomerReply(ticket, 'Thank you for contacting our support team.', null);
+  expect(result.subjectTranslation).toEqual({ original: 'Account update', text: 'Texto traducido' });
+  expect(requests.find(r => r.action === 'translate' && r.messages?.[0]?.content === 'Account update').sourceLanguage).toBe('English');
+  const hooks = previews.at(-1).hooks;
+  expect((await hooks.translateBack(result.translation, 'Spanish')).translation).toContain('Subject: Texto traducido');
+  expect((await hooks.improve()).subjectTranslation).toEqual(result.subjectTranslation);
+  previewAnswer = () => null;
+  expect(await tx.prepareAndConfirmCustomerReply(ticket, 'Thank you for contacting our support team.', null)).toBeNull();
+  previewAnswer = result => result;
+  const existing = await tx.prepareAndConfirmCustomerReply({ ...ticket, msgs: [{ r: 'customer', t: 'Hola' }] }, 'Thank you for contacting our support team.', null);
+  expect(existing.subjectTranslation).toBeUndefined();
+});
+
 test('subject-only tickets translate, reuse results, and invalidate edited subjects and scope', async () => {
   const t = { ...fixture(), subject: 'Necesito ayuda', msgs: [] }; tickets.push(t);
   await tx.toggleThreadTranslate(t.id, true);

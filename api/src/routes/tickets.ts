@@ -881,6 +881,10 @@ tickets.patch('/:id/messages/:noteId', async (c) => {
 const PostMessage = z.object({
   after_send: ReplyStatus.optional(),
   reply_language: z.enum(SUPPORTED_LANGUAGES).optional(),
+  subject_translation: z.object({
+    original: z.string().min(1).max(500),
+    text: z.string().trim().min(1).max(500).regex(/^[^\r\n]+$/),
+  }).strict().optional(),
   draft_version: z.number().int().min(0).max(2147483646).optional(),
   role:     z.enum(['agent', 'note']),
   email_recipients: EmailRecipients.optional(),
@@ -911,6 +915,9 @@ tickets.post('/:id/messages', async (c) => {
     return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400);
   }
   const input = parsed.data;
+  if (input.subject_translation && (input.role !== 'agent' || !input.reply_language)) {
+    return c.json({ error: 'A translated subject requires an email reply and reply language.' }, 400);
+  }
   if (input.after_send && input.role !== 'agent') return c.json({ error: 'Only email replies can have an after-send action.' }, 400);
   if (input.role === 'agent' && /\{[a-z][a-z0-9_]*\}/i.test(`${input.body || ''}\n${input.body_html || ''}\n${input.body_html ? htmlToText(input.body_html) : ''}`)) {
     return c.json({ error: 'Fill in the template placeholders before sending.' }, 400);
@@ -987,9 +994,14 @@ tickets.post('/:id/messages', async (c) => {
       and not exists (select 1 from ticket_messages m where m.ticket_id=t.id and m.workspace_id=${workspaceId}
         and m.role in ('customer','agent','ai'))`;
     originalSubject = outbound?.subject;
+    if (input.subject_translation && input.subject_translation.original !== originalSubject) {
+      return c.json({ error: 'The subject or conversation changed. Review it before sending.' }, 409);
+    }
     try {
       composed = await composeEmail({ workspaceId, authorUserId: userId, bodyText, bodyHtml,
-        subject: originalSubject, translate: emailTranslator(workspaceId, userId, input.reply_language) });
+        subject: input.subject_translation ? undefined : originalSubject,
+        translate: emailTranslator(workspaceId, userId, input.reply_language) });
+      if (input.subject_translation) composed.subject = input.subject_translation.text;
     } catch (error) {
       console.warn('[agent-reply] email translation failed:', safeError(error));
       return c.json({ error: 'Respovia could not safely translate the email subject, header, signature or footer. Your draft has been kept. Check the translation service and saved email wording, then try again.' }, 502);

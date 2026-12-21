@@ -50,6 +50,18 @@ test('shows the translation and the translate-back, and Send returns it', async 
   expect(preview.replyPreviewEnabled()).toBe(true);
 });
 
+test('previews the exact subject as text and preserves it when sending or improving the body', async () => {
+  const subjectTranslation = { original: 'Account update', text: 'Actualización <cuenta>' };
+  const result = { ...translated, subjectTranslation };
+  const pending = preview.confirmTranslatedReply(result, hooks({ improve: async () => ({ ...result, translation: 'Mejorado' }) }));
+  await tick();
+  expect(html).toContain('id="reply-preview-subject">Actualización &lt;cuenta&gt;');
+  await actions['replyPreview.improve'](); await tick();
+  expect(html).toContain('Actualización &lt;cuenta&gt;');
+  actions['replyPreview.send']();
+  expect((await pending).subjectTranslation).toEqual(subjectTranslation);
+});
+
 test('Back to draft, Escape and sign-out send nothing, and no key reaches the app behind', async () => {
   const back = preview.confirmTranslatedReply(translated, hooks());
   await tick(); actions['replyPreview.back']();

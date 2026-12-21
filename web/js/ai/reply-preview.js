@@ -101,6 +101,7 @@ export function confirmTranslatedReply(result, { improve, translateBack, written
         </div>
         <div class="modal-body">
           <div class="form-label">The customer will receive this (${esc(current.translatedTo)})</div>
+          ${current.subjectTranslation ? `<div class="form-label">Subject</div><div class="reply-preview-text" id="reply-preview-subject">${esc(current.subjectTranslation.text)}</div><div class="form-label">Message</div>` : ''}
           <div class="reply-preview-text" tabindex="0">${esc(previewText(current))}</div>
           ${current.flagged ? '<p class="reply-preview-warning" role="alert">Check amounts, names and links: part of this translation did not pass an automatic check.</p>' : ''}
           <div class="form-label" style="margin-top:14px">Translated back into ${esc(writtenLanguage || 'your language')}, so you can check the meaning</div>

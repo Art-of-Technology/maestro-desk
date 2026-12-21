@@ -874,6 +874,7 @@ async function runCreate({ message, send, withoutAI = false, statusAfterSend = '
   if (isApiBacked) {
     if (send && message && !withoutAI) {
       const prepared = await prepareAndConfirmCustomerReply({ autoTranslateReplies: !!snapshot.replyLanguage,
+        subject: snapshot.subject, msgs: [],
         customerLanguageManual: !!snapshot.replyLanguage, detectedCustomerLang: snapshot.replyLanguage || null }, message, snapshot.messageHtml);
       // The agent went back from the translation preview: nothing is created or sent.
       if (!prepared) throw new PreviewCancelled();
@@ -883,6 +884,7 @@ async function runCreate({ message, send, withoutAI = false, statusAfterSend = '
       message = prepared.translation;
       snapshot.messageHtml = prepared.translationHtml || null;
       snapshot.replyLanguage = prepared.replyLanguage;
+      snapshot.subjectTranslation = prepared.subjectTranslation;
     }
     if (form?.isConnected === false) return;
     const res = await createOnServer(snapshot, { message, send,
@@ -1076,6 +1078,7 @@ async function createWithFiles(row, snap, { message, send, afterSend }, current)
       after_send: afterSend,
       body_html: snap.messageHtml || undefined, email_recipients: snap.recipients,
       reply_language: snap.replyLanguage || undefined, draft_version: sent.version,
+      subject_translation: snap.subjectTranslation,
       attachment_ids: snap.files.map(entry => entry.attachment.id) });
   } catch {
     try { finishDraftSend(row.display_id, 'reply', sent); } catch { /* Continue on the existing ticket, never resend from the wizard. */ }
