@@ -35,7 +35,7 @@ import {
   AGENT_PREFERRED_LANG, TRANSLATOR_LANGS,
   translateText,
   toggleThreadTranslate, toggleAutoTranslateReplies,
-  setCustomerLanguage, retryCustomerLanguage, hasMessageTranslation, hasSubjectTranslation, ensureConversationTranslation,
+  setCustomerLanguage, retryCustomerLanguage, hasMessageTranslation, hasSubjectTranslation, ensureConversationTranslation, messageTranslationError, conversationTranslationError,
   initialiseReplyLanguage, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareAndConfirmCustomerReply, latestCustomerText,
 } from '../ai/translate.js';
 import { aiAction } from '../ai/reply.js';
@@ -472,6 +472,7 @@ export function openTicket(id) {
     </div>` : '';
 
   const threadOn = !!t.translateThread;
+  t.translationError = conversationTranslationError(t);
   const msgsHtml = t.msgs.map((m, i) => {
     let bodyText = m.t;
     let bodyNote = '';
@@ -481,7 +482,9 @@ export function openTicket(id) {
       bodyText = m.translation;
       bodyNote = `<div class="ticket-message-language">Translated to ${window.escHtml(AGENT_PREFERRED_LANG)}</div>`;
     } else if (threadOn && ['customer', 'agent', 'note', 'ai'].includes(m.r) && String(m.t || '').trim()) {
-      bodyNote = '<div class="ticket-message-language">Original shown until translation is ready.</div>';
+      bodyNote = messageTranslationError(t, m, i)
+        ? '<div class="ticket-message-language">Translation unavailable. Original shown.</div>'
+        : '<div class="ticket-message-language">Original shown until translation is ready.</div>';
     } else if (['agent', 'note'].includes(m.r) && m.tOriginal) {
       bodyText = m.tOriginal;
       bodyNote = `<div class="ticket-message-language">Sent in ${window.escHtml(m.translatedTo || 'the customer language')} · <span class="link" data-action="td.showSentText" data-ticket-id="${window.escAttr(id)}" data-msg-idx="${i}">View sent text</span></div>`;

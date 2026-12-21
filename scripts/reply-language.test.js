@@ -3,7 +3,7 @@ import { test, expect, mock, beforeEach } from 'bun:test';
 let scope = 'user:workspace', answer = 'Spanish', failure = false, release, calls = 0;
 const cacheOptions = [], requests = [];
 const storage = new Map(), tickets = [], customers = [];
-globalThis.localStorage = { getItem: () => null };
+globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.sessionStorage = { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v) };
 const labels = new Map();
 globalThis.document = { getElementById: id => labels.get(id) };
@@ -15,7 +15,7 @@ mock.module('../web/js/core/event-delegation.js', () => ({ registerActions() {} 
 const request = async body => {
   calls++; requests.push(body);
   if (release) await new Promise(resolve => { release = resolve; });
-  if (failure) throw new Error('Provider unavailable');
+  if (typeof failure === 'function' ? failure(body) : failure) throw new Error('Provider unavailable');
   return { text: body.action === 'detect_language' ? (typeof answer === 'function' ? answer(body) : answer) : 'Texto traducido' };
 };
 mock.module('../web/js/ai/client.js', () => ({ callClaude: request }));
@@ -92,6 +92,89 @@ test('same-language subjects skip generation and empty subjects skip requests', 
   await tx.toggleThreadTranslate(t.id, true);
   expect(calls).toBe(1);
   expect(tx.hasSubjectTranslation({})).toBe(false);
+});
+
+test('failed subjects and older messages do not block the rest or new incoming messages', async () => {
+  const t = { ...fixture(), subject: 'Asunto', msgs: [
+    { _uuid: 'old-failure', r: 'customer', t: 'Fallo' },
+    { _uuid: 'old-success', r: 'customer', t: 'Hola' },
+  ] }; tickets.push(t);
+  failure = body => ['Asunto', 'Fallo'].includes(body.messages?.[0]?.content);
+  await tx.toggleThreadTranslate(t.id, true);
+  expect(tx.hasMessageTranslation(t.msgs[1])).toBe(true);
+  expect(tx.messageTranslationError(t, t.msgs[0], 0)).toContain('Provider unavailable');
+  const afterFailure = calls;
+  tx.ensureConversationTranslation(t);
+  await Promise.resolve();
+  expect(calls).toBe(afterFailure);
+  // Live refresh replaces the message objects; failures still wait for Retry.
+  t.msgs = t.msgs.map(({ _uuid, r, t }) => ({ _uuid, r, t }));
+  t.msgs.push({ _uuid: 'incoming', r: 'customer', t: 'Nuevo mensaje' });
+  tx.ensureConversationTranslation(t);
+  await tx.detectAndTranslateThread(t.id);
+  expect(tx.hasMessageTranslation(t.msgs[2])).toBe(true);
+  expect(requests.filter(r => r.messages?.[0]?.content === 'Fallo')).toHaveLength(1);
+  expect(t.translationError).toContain('Provider unavailable');
+  failure = false;
+  await tx.toggleThreadTranslate(t.id, true);
+  expect(t.msgs.every(m => tx.hasMessageTranslation(m))).toBe(true);
+  expect(tx.hasSubjectTranslation(t)).toBe(true);
+  expect(t.translationError).toBeNull();
+  expect(requests.every(r => r.engine !== 'ai')).toBe(true);
+});
+
+test('edited failed messages and a changed workspace can translate without retrying old failures', async () => {
+  const t = fixture(); tickets.push(t); failure = true;
+  await tx.toggleThreadTranslate(t.id, true);
+  failure = false; t.msgs[0].t = 'Texto corregido';
+  tx.ensureConversationTranslation(t); await tx.detectAndTranslateThread(t.id);
+  expect(tx.hasMessageTranslation(t.msgs[0])).toBe(true);
+  expect(t.translationError).toBeNull();
+  failure = true; t.msgs[0].t = 'Otro texto';
+  tx.ensureConversationTranslation(t); await tx.detectAndTranslateThread(t.id);
+  scope = 'another:workspace'; failure = false;
+  tx.ensureConversationTranslation(t); await tx.detectAndTranslateThread(t.id);
+  expect(tx.hasMessageTranslation(t.msgs[0])).toBe(true);
+  expect(t.translationError).toBeNull();
+});
+
+test('Original stops queued translations, including after a pending failure', async () => {
+  const t = fixture(); t.msgs.push({ _uuid: 'later', r: 'customer', t: 'Mas tarde' }); tickets.push(t);
+  failure = true; release = true;
+  const task = tx.toggleThreadTranslate(t.id, true);
+  await Promise.resolve();
+  tx.toggleThreadTranslate(t.id, false);
+  const resume = release; release = null; resume(); await task;
+  expect(calls).toBe(1);
+  expect(t.translationError).toBeNull();
+  expect(t.msgs[1].translation).toBeUndefined();
+});
+
+test('restoring failed text and removing failed messages update the notice without requests', async () => {
+  const t = fixture(); tickets.push(t); failure = true;
+  const original = t.msgs[0].t;
+  await tx.toggleThreadTranslate(t.id, true);
+  failure = false; t.msgs[0].t = 'Texto corregido';
+  await tx.detectAndTranslateThread(t.id);
+  expect(t.translationError).toBeNull();
+  const before = calls; t.msgs[0].t = original;
+  tx.ensureConversationTranslation(t); await Promise.resolve();
+  expect(calls).toBe(before);
+  expect(t.translationError).toContain('Provider unavailable');
+  t.msgs = []; tx.ensureConversationTranslation(t);
+  expect(t.translationError).toBeNull();
+  expect(calls).toBe(before);
+});
+
+test('a failure in one reading language does not block another language', async () => {
+  const t = fixture(); tickets.push(t); failure = true;
+  await tx.toggleThreadTranslate(t.id, true);
+  try {
+    failure = false; tx.setAgentPreferredLang('Finnish');
+    tx.ensureConversationTranslation(t); await tx.detectAndTranslateThread(t.id);
+    expect(tx.hasMessageTranslation(t.msgs[0], 'Finnish')).toBe(true);
+    expect(t.translationError).toBeNull();
+  } finally { tx.setAgentPreferredLang('English'); }
 });
 
 test('default is enabled and detection updates visible labels without opening controls', async () => {

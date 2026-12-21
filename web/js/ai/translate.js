@@ -120,6 +120,22 @@ export async function detectLanguage(text, request = callClaude, throwErrors = f
 }
 
 const runningThreads = new WeakMap();
+const threadFailures = new WeakMap();
+
+function threadTranslationKey(message, index, target) {
+  return JSON.stringify([translationScope(), target, message._uuid || index, messageTranslationSource(message)]);
+}
+
+export function messageTranslationError(ticket, message, index, target = AGENT_PREFERRED_LANG) {
+  return threadFailures.get(ticket)?.get(threadTranslationKey(message, index, target));
+}
+
+export function conversationTranslationError(ticket) {
+  return ticket.translateThread && (
+    (String(ticket.subject || '').trim() && messageTranslationError(ticket, { t: ticket.subject }, 'subject')) ||
+    (ticket.msgs || []).map((message, index) => messageTranslationError(ticket, message, index)).find(Boolean)
+  ) || null;
+}
 
 export async function detectAndTranslateThread(ticketId) {
   const t = TICKETS.find(x => x.id === ticketId);
@@ -128,26 +144,32 @@ export async function detectAndTranslateThread(ticketId) {
   const target = AGENT_PREFERRED_LANG;
   const scope = translationScope();
   const work = async () => {
-    t.translationError = null;
     t.translatingThread = true;
+    const translateItem = async (message, index) => {
+      if (hasMessageTranslation(message, target) || messageTranslationError(t, message, index, target)) return;
+      const key = threadTranslationKey(message, index, target);
+      try {
+        await translateMessageContent(t, message, index, target);
+      } catch (error) {
+        if (!threadFailures.has(t)) threadFailures.set(t, new Map());
+        threadFailures.get(t).set(key, error?.message || 'Could not translate this message. Please try again.');
+      }
+    };
     try {
       if (CURRENT_TICKET === ticketId && scope === translationScope()) openTicket(ticketId);
       if (String(t.subject || '').trim() && !hasSubjectTranslation(t, target)) {
         const subject = { t: t.subject };
         t.subjectTranslation = subject;
-        await translateMessageContent(t, subject, 'subject', target);
+        await translateItem(subject, 'subject');
       }
       // Serial messages let Original stop queued translations and avoid bursts.
       for (const [index, message] of (t.msgs || []).entries()) {
         if (!t.translateThread || target !== AGENT_PREFERRED_LANG || scope !== translationScope()) break;
         if (!['customer', 'agent', 'note', 'ai'].includes(message.r) || !String(message.t || '').trim() || hasMessageTranslation(message, target)) continue;
-        await translateMessageContent(t, message, index, target);
-      }
-    } catch (error) {
-      if (scope === translationScope() && target === AGENT_PREFERRED_LANG && t.translateThread) {
-        t.translationError = error?.message || 'Could not translate this conversation. Please try again.';
+        await translateItem(message, index);
       }
     } finally {
+      t.translationError = conversationTranslationError(t);
       t.translatingThread = false;
       runningThreads.delete(t);
       if (CURRENT_TICKET === ticketId && scope === translationScope()) openTicket(ticketId);
@@ -164,6 +186,7 @@ export function toggleThreadTranslate(ticketId, on) {
   if (!t) return;
   t.translateThread = !!on;
   t.translationError = null;
+  if (on && !runningThreads.has(t)) threadFailures.delete(t);
   const task = on ? detectAndTranslateThread(ticketId) : undefined;
   if (CURRENT_TICKET === ticketId) openTicket(ticketId);
   return task;
@@ -171,8 +194,9 @@ export function toggleThreadTranslate(ticketId, on) {
 
 // Called after rendering: new messages use saved results or translate once.
 export function ensureConversationTranslation(ticket) {
-  if (!ticket.translateThread || ticket.translationError || runningThreads.has(ticket)) return;
-  if ((String(ticket.subject || '').trim() && !hasSubjectTranslation(ticket)) || (ticket.msgs || []).some(m => ['customer', 'agent', 'note', 'ai'].includes(m.r) && String(m.t || '').trim() && !hasMessageTranslation(m))) {
+  ticket.translationError = conversationTranslationError(ticket);
+  if (!ticket.translateThread || runningThreads.has(ticket)) return;
+  if ((String(ticket.subject || '').trim() && !hasSubjectTranslation(ticket) && !messageTranslationError(ticket, { t: ticket.subject }, 'subject')) || (ticket.msgs || []).some((m, index) => ['customer', 'agent', 'note', 'ai'].includes(m.r) && String(m.t || '').trim() && !hasMessageTranslation(m) && !messageTranslationError(ticket, m, index))) {
     void detectAndTranslateThread(ticket.id);
   }
 }

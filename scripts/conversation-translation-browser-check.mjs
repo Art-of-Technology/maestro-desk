@@ -1,13 +1,16 @@
 // Run with scripts/serve-spa.js; provider and API requests are fixtures.
 export default async(page, screenshotDir)=>{
- const p=await page.context().newPage(); const user='translation-toggle-'+Date.now();let count=0,fail=false;
+ const p=await page.context().newPage(); const user='translation-toggle-'+Date.now();let count=0,fail=false;const requests=[];
  await p.route('**/api/**',r=>r.fulfill({status:200,contentType:'application/json',body:'{}'}));
  await p.route('**/api/v1/ai/messages',async r=>{
   count++;const b=r.request().postDataJSON();let text;
+  requests.push(b);
+  if(b.engine==='ai')throw new Error('Thread translation must not request paid AI');
   if(b.action==='detect_language')text='French';
   else try{text=JSON.stringify(JSON.parse(b.messages[0].content).map(t=>'Translated '+t));}catch{text='Translated '+b.messages[0].content;}
   await p.waitForTimeout(70);
-  await r.fulfill({status:fail?402:200,contentType:'application/json',body:JSON.stringify(fail?{error:'Not enough AI credit.'}:{text})});
+  const unavailable=fail===true||(typeof fail==='string'&&b.messages[0].content.includes(fail));
+  await r.fulfill({status:unavailable?503:200,contentType:'application/json',body:JSON.stringify(unavailable?{error:'Translation service unavailable. No AI credit was used.'}:{text})});
  });
  const setup=async(user)=>{
   const api=await import('/js/core/api-client.js');api.setJwt('toggle-fixture');api.setWorkspaceId('11111111-1111-4111-8111-111111111111');
@@ -50,9 +53,26 @@ export default async(page, screenshotDir)=>{
  await toggle(true);check(count===before+10,'Workspace caches isolated');
  await p.evaluate(setup,user+'-other');await toggle(true);check(count===before+18,'Agent caches isolated');
  await p.evaluate(setup,user+'-failure');fail=true;await toggle(true);const failedCount=count;
- check((await p.locator('.ticket-translation-notice').innerText()).includes('Not enough AI credit'),'Provider errors visible');
+ check((await p.locator('.ticket-translation-notice').innerText()).includes('Translation service unavailable'),'Service errors visible');
  await p.waitForTimeout(150);check(count===failedCount,'No automatic paid retry loop');
  fail=false;await toggle(true);check(count===failedCount+8,'Failure is not cached');
+ fail='Unavailable old message';
+ await p.evaluate(async()=>{const t=(await import('/js/core/data.js')).TICKETS[0];t.msgs.push({_uuid:'failed-old',r:'customer',t:'Unavailable old message',ts:'12:04'});(await import('/js/tickets/detail.js')).openTicket(t.id);});
+ await p.waitForFunction(()=>document.querySelector('.ticket-translation-notice')?.textContent.includes('Translation service unavailable'));
+ check((await p.locator('.ticket-message-language').allTextContents()).includes('Translation unavailable. Original shown.'),'Failed message clearly shows original');
+ const afterOldFailure=count;
+ await p.evaluate(async()=>{const t=(await import('/js/core/data.js')).TICKETS[0];t.msgs.push({_uuid:'live-incoming',r:'customer',t:'Hola nueva consulta',ts:'12:05'});(await import('/js/tickets/detail.js')).openTicket(t.id);});
+ await p.waitForFunction(()=>document.body.textContent.includes('Translated Hola nueva consulta'));
+ check(count===afterOldFailure+2,'Incoming message translates automatically despite an older failure');
+ await p.waitForTimeout(150);check(count===afterOldFailure+2,'Failed messages are not retried automatically');
+ await p.evaluate(async()=>{const t=(await import('/js/core/data.js')).TICKETS[0];window.failedThreadMessage=t.msgs.splice(t.msgs.findIndex(m=>m._uuid==='failed-old'),1)[0];(await import('/js/tickets/detail.js')).openTicket(t.id);});
+ check(await p.locator('.ticket-translation-notice').isHidden(),'Removing a failed message clears its notice without requests');
+ await p.evaluate(async()=>{const t=(await import('/js/core/data.js')).TICKETS[0];t.msgs.push(window.failedThreadMessage);delete window.failedThreadMessage;(await import('/js/tickets/detail.js')).openTicket(t.id);});
+ check(await p.getByRole('button',{name:'Retry translation',exact:true}).isVisible(),'Restoring a failed message restores Retry without requests');
+ check(count===afterOldFailure+2,'Refreshing the failure notice sends no requests');
+ fail=false;await p.getByRole('button',{name:'Retry translation',exact:true}).click();
+ await p.waitForFunction(()=>document.querySelector('.ticket-translation-notice')?.hidden===true);
+ check(count===afterOldFailure+4,'Retry requests only the failed message');
  const beforeEdit=count;
  await p.getByRole('button',{name:'Edit subject',exact:true}).click();
  check(await p.locator('#edit-ticket-subject').inputValue()==='Bonjour sujet','Editor uses original subject');
@@ -64,10 +84,24 @@ export default async(page, screenshotDir)=>{
  await toggle(false);
  check(await p.locator('#ticket-subject-'+id).textContent()==='Nouveau sujet <b>urgent</b>','Original uses edited subject');
  await toggle(true);check(count===beforeEdit+2,'Edited subject is cached');
+ const refreshedTicket=await p.evaluate(async()=>{
+  const t=(await import('/js/core/data.js')).TICKETS[0];t._uuid=t.id;t._detailLoaded=true;
+  return {subject:t.subject,status_key:t.status,priority_key:t.priority,updated_at:new Date().toISOString(),messages:[
+   ...t.msgs.map(m=>({id:m._uuid,role:m.r,body:m.t,body_html:m.html,author_label:m.from,created_at:new Date().toISOString()})),
+   {id:'push-incoming',role:'customer',body:'Consulta recibida en vivo',author_label:'Customer',created_at:new Date().toISOString()},
+  ]};
+ });
+ await p.route('**/api/v1/tickets/'+id,r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ticket:refreshedTicket})}));
+ const beforeRefresh=count;
+ await p.evaluate(async id=>(await import('/js/tickets/detail.js')).reloadTicketByUuid(id),id);
+ await p.waitForFunction(()=>document.body.textContent.includes('Translated Consulta recibida en vivo'));
+ const refreshedTranslations=requests.slice(beforeRefresh).filter(r=>r.action==='translate');
+ check(refreshedTranslations.length===1&&refreshedTranslations[0].messages[0].content==='Consulta recibida en vivo','Live ticket reload keeps the translated view and reuses old translations');
  for(const width of [1280,768,390]){
   await p.setViewportSize({width,height:900});const box=await p.locator('.ticket-language-toggle').boundingBox();
   check(box.x>=0&&box.x+box.width<=width,'Language toggle fits '+width);
-  check((await p.getByRole('button',{name:'Original',exact:true}).boundingBox()).height>=44,'Toggle touch target '+width);
+  const minHeight=await p.evaluate(()=>matchMedia('(pointer:coarse)').matches?44:32);
+  check((await p.getByRole('button',{name:'Original',exact:true}).boundingBox()).height>=minHeight,'Toggle target fits input device '+width);
  }
  await p.getByRole('button',{name:'Original',exact:true}).focus();await p.keyboard.press('Enter');
  check(await p.getByRole('button',{name:'Original',exact:true}).getAttribute('aria-pressed')==='true','Keyboard switches original view');
