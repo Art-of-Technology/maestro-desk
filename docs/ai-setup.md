@@ -53,8 +53,11 @@ Translation uses our own service and needs no Anthropic key or AI credit. It nev
   line as a whole if a number or a name went missing or the length is far off.
   Web and email addresses and the brand name must also come back as written.
   A text that still fails is returned with `flagged: true`: the app warns the
-  agent. Flagged email subject, header, signature or footer translations stop
-  the send and preserve the draft, because those parts have no preview. The
+  agent. First-message previews include the translated subject and its
+  translation back. The send uses that exact subject and refuses a stale
+  subject or a conversation that has already started. Flagged header,
+  signature, footer or legacy unpreviewed subject translations stop the
+  send and preserve the draft. The
   service runs a few requests at a time and answers "busy" beyond that; the
   API reports a translation failure without contacting AI.
 - **Terminology:** `translate/terms.json` rewrites wording the models misread

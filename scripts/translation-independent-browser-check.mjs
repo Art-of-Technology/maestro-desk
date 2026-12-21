@@ -21,7 +21,7 @@ export default async function checkTranslation(page) {
       api.setJwt('translation-fixture'); api.setWorkspaceId('11111111-1111-4111-8111-111111111111');
       window.login('Admin', 'Translation tester', 'TT', { userId: 'translation-tester' });
       const tx = await import('/js/ai/translate.js');
-      const ticket = { id: 'preview-fixture', msgs: [], autoTranslateReplies: true, customerLanguageManual: true, detectedCustomerLang: 'Spanish' };
+      const ticket = { id: 'preview-fixture', subject: 'Account update', msgs: [], autoTranslateReplies: true, customerLanguageManual: true, detectedCustomerLang: 'Spanish' };
       window.runTranslationCheck = () => {
         window.translationResult = undefined; window.translationError = undefined;
         void tx.prepareAndConfirmCustomerReply(ticket, 'Thank you for contacting our team.', '<p>Thank you for contacting our team.</p>')
@@ -33,14 +33,21 @@ export default async function checkTranslation(page) {
     await p.waitForFunction(() => document.getElementById('reply-preview-back')?.textContent.includes('Thank you'));
     check((await p.locator('#reply-preview').innerText()).includes('No AI credit is used'), 'Preview identifies free translation');
     check((await p.locator('#reply-preview').innerText()).includes('Gracias por contactar'), 'Preview shows the customer translation');
+    check((await p.locator('#reply-preview-subject').innerText()).includes('Gracias por contactar'), 'First-message subject is previewed');
+    check((await p.locator('#reply-preview-back').innerText()).includes('Subject:'), 'Subject is translated back too');
     await p.locator('.reply-preview-actions').getByRole('button', { name: 'Back to draft', exact: true }).click();
     await p.waitForFunction(() => window.translationResult === null);
+    await p.evaluate(() => window.runTranslationCheck());
+    await p.locator('#reply-preview').waitFor();
+    await p.locator('.reply-preview-actions').getByRole('button', { name: 'Send', exact: true }).click();
+    await p.waitForFunction(() => window.translationResult?.subjectTranslation);
+    check((await p.evaluate(() => window.translationResult.subjectTranslation.text)) === 'Gracias por contactar con nuestro equipo.', 'Confirmation retains the previewed subject');
     unavailable = true;
     await p.evaluate(() => window.runTranslationCheck());
     await p.waitForFunction(() => !!window.translationError);
     check(await p.locator('#reply-preview').count() === 0, 'Unavailable translation does not open a misleading preview');
     check((await p.evaluate(() => window.translationError)).includes('No AI credit was used'), 'Failure explains that AI was not used');
     check(requests.every(b => b.engine !== 'ai'), 'Neither translation nor translate-back opts into AI');
-    return { checks: 5, requests: requests.length };
+    return { checks: 8, requests: requests.length };
   } finally { await p.close(); }
 }

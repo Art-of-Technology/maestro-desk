@@ -42,7 +42,7 @@ export function emailTranslator(workspaceId: string, userId: string, language: s
     const begun = Date.now();
     const [workspace] = await sql`select name from workspaces where id=${workspaceId}`;
     const built = await builtinTranslate.translate(texts, target, undefined, [String(workspace?.name || '')]);
-    // Nobody previews the subject, header, signature or footer, so a result
+    // These wrapper parts (and legacy unpreviewed subjects) have no preview, so a result
     // that failed a safety check (a lost number, link or brand name) is not
     // used. Keep the draft instead of falling back to paid AI.
     if (built && !built.flagged) {

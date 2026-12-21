@@ -355,6 +355,36 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
     expect(postmarkCalls).toBe(1);
   });
 
+  it('sends the previewed first subject exactly and rejects stale or invalid subject previews', async () => {
+    const { builtinTranslate } = await import('./lib/builtin-translate.js');
+    const spy = spyOn(builtinTranslate, 'translate').mockImplementation(async texts => ({ texts, flagged: false }));
+    const tid = await seedTicket(`AR-${RUN}-subject-preview`, { email: `subject-preview-${RUN}@acme.test` });
+    const payload = { role: 'agent', body: 'Hola', reply_language: 'Spanish', subject_translation: { original: 'Need help', text: 'Ayuda con su cuenta' } };
+    const post = (body: unknown) => as(`/api/v1/tickets/${tid}/messages`, { method: 'POST', body: JSON.stringify(body) });
+    try {
+      const draftPath = `/api/v1/tickets/${tid}/drafts/reply`;
+      const saved = await as(draftPath, { method: 'PUT', body: JSON.stringify({ version: 0, body: '<p>Keep this draft</p>', recipients: null, review: null, attachment_ids: [] }) });
+      expect(saved.status).toBe(200);
+      const before = (await saved.json() as { draft: { body: string; version: number } }).draft;
+      expect((await post({ ...payload, role: 'note' })).status).toBe(400);
+      expect((await post({ ...payload, reply_language: undefined })).status).toBe(400);
+      expect((await post({ ...payload, subject_translation: { original: 'Need help', text: 'Bad\r\nSubject' } })).status).toBe(400);
+      expect((await post({ ...payload, draft_version: before.version, subject_translation: { original: 'Outdated', text: 'Ayuda' } })).status).toBe(409);
+      const after = (await (await as(draftPath)).json() as { draft: { body: string; version: number } }).draft;
+      expect(after.body).toBe(before.body);
+      expect(after.version).toBe(before.version);
+      expect(await sql`select id from ticket_messages where ticket_id=${tid}`).toHaveLength(0);
+      const res = await post(payload);
+      expect(res.status).toBe(201);
+      expect((await res.json() as { subject: string }).subject).toBe(payload.subject_translation.text);
+      expect(lastBody.Subject).toBe(payload.subject_translation.text);
+      expect(spy.mock.calls.flatMap(call => call[0])).not.toContain(payload.subject_translation.text);
+      expect(spy.mock.calls.flatMap(call => call[0])).not.toContain('Need help');
+      expect((await post({ ...payload, subject_translation: { original: payload.subject_translation.text, text: 'Another subject' } })).status).toBe(409);
+      expect(await sql`select id from ticket_messages where ticket_id=${tid}`).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+
   it('translates the subject and branding with zero credit and an unavailable AI provider', async () => {
     const { anthropic } = await import('./lib/anthropic.js');
     const provider = spyOn(anthropic.messages, 'create').mockRejectedValue(new Error('AI unavailable'));

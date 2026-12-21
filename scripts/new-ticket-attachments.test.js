@@ -39,13 +39,18 @@ function fixture() {
   };
 }
 test('creates once, syncs private uploads and sends their IDs with the draft version', async () => {
-  const f = fixture(), result = await f.run();
+  const f = fixture();
+  f.snap.subject = 'Account update';
+  f.snap.subjectTranslation = { original: 'Account update', text: 'Actualización de cuenta' };
+  const result = await f.run();
   expect(result.emailed).toBe(true);
   expect(f.posts).toHaveLength(2);
   expect(f.uploads).toEqual(['one.txt', 'two.txt']);
   expect(f.posts[1].body.attachment_ids).toEqual(['one.txt', 'two.txt']);
   expect(f.posts[1].body.draft_version).toBe(f.draft.version);
   expect(f.finished).toHaveLength(1);
+  expect(f.posts[0].body.subject).toBe('Account update');
+  expect(f.posts[1].body.subject_translation).toEqual(f.snap.subjectTranslation);
 });
 test('save as draft keeps text and files without sending a customer message', async () => {
   const f = fixture(), result = await f.run(false);

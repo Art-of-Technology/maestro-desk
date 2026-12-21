@@ -16,7 +16,7 @@ const request = async body => {
   calls++; requests.push(body);
   if (release) await new Promise(resolve => { release = resolve; });
   if (failure) throw new Error('Provider unavailable');
-  return { text: body.action === 'detect_language' ? answer : 'Texto traducido' };
+  return { text: body.action === 'detect_language' ? (typeof answer === 'function' ? answer(body) : answer) : 'Texto traducido' };
 };
 mock.module('../web/js/ai/client.js', () => ({ callClaude: request }));
 mock.module('../web/js/ai/translation-cache.js', () => ({ translationScope: () => scope, messageTranslationRequest: (_key, _scope, _format, options) => { cacheOptions.push(options); return request; } }));
@@ -29,6 +29,38 @@ mock.module('../web/js/ai/reply-preview.js', () => ({ confirmTranslatedReply: as
 const tx = await import('../web/js/ai/translate.js');
 const fixture = () => ({ id:'T1', _uuid:'ticket-1', _detailLoaded:true, msgs:[{ _uuid:'m1',r:'customer',t:'Necesito ayuda con mi cuenta' }] });
 beforeEach(() => { scope='user:workspace'; answer='Spanish'; failure=false; release=null; calls=0; cacheOptions.length=0; requests.length=0; storage.clear(); tickets.length=0; customers.length=0; labels.clear(); });
+
+test('first outbound subject is previewed, translated back and retained when improving the body', async () => {
+  answer = 'English'; previewAnswer = result => result;
+  const ticket = { subject: 'Account update', msgs: [{ r: 'note', t: 'Internal only' }], autoTranslateReplies: true, customerLanguageManual: true, detectedCustomerLang: 'Spanish' };
+  const result = await tx.prepareAndConfirmCustomerReply(ticket, 'Thank you for contacting our support team.', null);
+  expect(result.subjectTranslation).toEqual({ original: 'Account update', text: 'Texto traducido' });
+  expect(requests.find(r => r.action === 'translate' && r.messages?.[0]?.content === 'Account update').sourceLanguage).toBe('English');
+  const hooks = previews.at(-1).hooks;
+  expect((await hooks.translateBack(result.translation, 'Spanish')).translation).toContain('Subject: Texto traducido');
+  expect((await hooks.improve()).subjectTranslation).toEqual(result.subjectTranslation);
+  previewAnswer = () => null;
+  expect(await tx.prepareAndConfirmCustomerReply(ticket, 'Thank you for contacting our support team.', null)).toBeNull();
+  previewAnswer = result => result;
+  const existing = await tx.prepareAndConfirmCustomerReply({ ...ticket, msgs: [{ r: 'customer', t: 'Hola' }] }, 'Thank you for contacting our support team.', null);
+  expect(existing.subjectTranslation).toBeUndefined();
+});
+
+test('an English subject and already-Spanish body are checked in their separate source languages', async () => {
+  answer = body => body.messages[0].content === 'Account update' ? 'English' : 'Spanish';
+  previewAnswer = result => result;
+  const ticket = { subject: 'Account update', msgs: [], autoTranslateReplies: true, customerLanguageManual: true, detectedCustomerLang: 'Spanish' };
+  const result = await tx.prepareAndConfirmCustomerReply(ticket, 'Gracias por ponerse en contacto con nosotros.', null);
+  expect(result.subjectWrittenLanguage).toBe('English');
+  const hooks = previews.at(-1).hooks;
+  expect(hooks.writtenLanguage).toBe('Spanish');
+  expect(hooks.subjectWrittenLanguage).toBe('English');
+  const checked = await hooks.translateBack(result.translation, 'Spanish');
+  expect(checked.translation).toContain('Subject (English): Texto traducido');
+  expect(checked.translation).toContain('Message (Spanish):');
+  expect(requests.at(-1).sourceLanguage).toBe('Spanish');
+  expect(requests.at(-1).targetLanguage).toBe('English');
+});
 
 test('subject-only tickets translate, reuse results, and invalidate edited subjects and scope', async () => {
   const t = { ...fixture(), subject: 'Necesito ayuda', msgs: [] }; tickets.push(t);

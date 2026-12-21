@@ -1389,10 +1389,12 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
   if (tab === 'reply' && ccInput && !ccInput.reportValidity()) return false;
   const draftHtml = getHtml(id);
   const customerText = latestCustomerText(t).text;
+  const subjectBeforePreview = t.subject;
   const stillCurrent = () => scope === getWorkspaceId() && jwt === getJwt() && CURRENT_TICKET === id
     && !attachmentsUploading(id) && JSON.stringify(attachmentIds) === JSON.stringify(tab === 'reply' ? pendingAttachmentIds(id) : [])
     && tab === COMPOSE_TAB && getPlainText(id).trim() === txt && getHtml(id) === draftHtml
     && customerText === latestCustomerText(t).text
+    && t.subject === subjectBeforePreview
     && JSON.stringify(recipients) === JSON.stringify(tab === 'reply' ? replyRecipientPayload(t) : undefined);
 
   // Soft double-handling guard — only for outbound replies, and only
@@ -1408,6 +1410,7 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
   let translatedTo = null;
   let outgoingHtml = draftHtml;
   let replyLanguage = null;
+  let subjectTranslation;
   const languageChoice = JSON.stringify([t.autoTranslateReplies, t.customerLanguageManual, t.customerLanguageManual ? t.detectedCustomerLang : null]);
   if (tab !== 'note' && !withoutAI) {
     setAiThinking(true);
@@ -1419,6 +1422,7 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
       outgoingHtml = res.translationHtml || null;
       translatedTo = res.translatedTo;
       replyLanguage = res.replyLanguage;
+      subjectTranslation = res.subjectTranslation;
       original = translatedTo ? txt : null;
     } catch (error) {
       if (error?.status === 0 && scope === getWorkspaceId() && jwt === getJwt() && CURRENT_TICKET === id) showSendConnectionError({ beforeSend: true });
@@ -1468,6 +1472,7 @@ async function sendComposeOnce(id, withoutAI = false, requireEmail = false, afte
         email_recipients: recipients,
         body: outgoing,
         reply_language: replyLanguage || undefined,
+        subject_translation: subjectTranslation,
         body_html: html || undefined,
         attachment_ids: attachmentIds.length ? attachmentIds : undefined,
         mentions: isNote ? (mentions || []).map((m) => m.userId).filter(Boolean) : undefined,
