@@ -209,7 +209,8 @@ async function generate(c: Context, input: z.infer<typeof RequestBody>, connecti
     // The same checks as the provider path, before any text leaves the API.
     await requireAvailableWorkspace(workspaceId, accessGeneration);
     await requireTicketPrivacy(workspaceId, privacy);
-    const built = await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage, [String(privacyState.name || '')]);
+    const built = await builtinTranslate.translate(texts, input.targetLanguage, input.sourceLanguage,
+      [String(privacyState.name || '')], input.translateFormat === 'array');
     if (built) {
       await requireAvailableWorkspace(workspaceId, accessGeneration);
       await requireTicketPrivacy(workspaceId, privacy);

@@ -89,7 +89,7 @@ export const builtinTranslate = {
    * a number missing from the result) and the reader should be warned.
    * `keep` lists phrases that must survive as written (the brand name).
    */
-  async translate(texts: string[], target: string, source?: string, keep: string[] = []): Promise<BuiltinTranslation | null> {
+  async translate(texts: string[], target: string, source?: string, keep: string[] = [], fragmented = false): Promise<BuiltinTranslation | null> {
     try {
       if (!env.TRANSLATE_URL || !isLanguage(target)) return null;
       if (!texts.length || texts.length > MAX_TEXTS || texts.reduce((n, t) => n + t.length, 0) > MAX_CHARS) return null;
@@ -98,6 +98,16 @@ export const builtinTranslate = {
       // a text too short to judge takes the language of the others only when
       // they all agree. A mixed batch with an unreadable text is not guessed.
       const own = texts.map(text => isLanguage(source) ? source : detectLanguageLocal(text));
+      // Names in greetings can look like another language. Only formatted
+      // fragments share context; independent subjects/footers must not do so.
+      if (fragmented && !isLanguage(source)) {
+        const passages = texts.flatMap((text, i) => text.trim().length >= 40 ? [own[i]] : []);
+        const context = new Set(passages);
+        const language = context.size === 1 ? passages[0] : undefined;
+        if (isLanguage(language)) {
+          texts.forEach((text, i) => { if (text.trim().length < 40) own[i] = language; });
+        }
+      }
       const known = new Set(own.filter(isLanguage));
       const overall = known.size === 1 ? [...known][0] : texts.length === 1 ? own[0] : null;
       const sources = own.map(language => isLanguage(language) ? language : overall);

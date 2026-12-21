@@ -58,6 +58,29 @@ describe('built-in translation client', () => {
     expect(calls.filter(c => c.path === '/translate')).toHaveLength(2);
   });
 
+  it('uses surrounding passages for a misleading greeting in a formatted reply', async () => {
+    const greeting = 'Hello Marco Romano,';
+    const result = await builtinTranslate.translate([greeting, english], 'Spanish', undefined, [], true);
+    expect(result!.texts).toEqual([`[en>es] ${greeting}`, `[en>es] ${english}`]);
+    // Independent email subjects and footers still detect their own language.
+    expect(await builtinTranslate.translate([greeting, english], 'Spanish')).toBeNull();
+    for (const length of [39, 40, 41]) {
+      const boundary = await builtinTranslate.translate([greeting.padEnd(length, '!'), english], 'Spanish', undefined, [], true);
+      expect(boundary !== null).toBe(length < 40);
+    }
+    // A caller's explicit source still wins over inferred fragment context.
+    expect(await builtinTranslate.translate([greeting, english], 'Spanish', 'Italian', [], true)).toBeNull();
+  });
+
+  it('keeps substantive foreign passages and does not guess ambiguous fragment context', async () => {
+    const finnish = 'Olemme käsitelleet pyyntösi ja rahat ovat tililläsi muutaman päivän kuluessa.';
+    const result = await builtinTranslate.translate([english, finnish, spanish], 'Spanish', undefined, [], true);
+    expect(result!.texts).toEqual([`[en>es] ${english}`, `[fi>es] ${finnish}`, spanish]);
+    expect(await builtinTranslate.translate([english, finnish, 'OK'], 'Spanish', undefined, [], true)).toBeNull();
+    expect(await builtinTranslate.translate(['Hello Marco Romano,'], 'Spanish', undefined, [], true)).toBeNull();
+    expect(await builtinTranslate.translate([english, '?'.repeat(45), 'Hello Marco Romano,'], 'Spanish', undefined, [], true)).toBeNull();
+  });
+
   it('does not guess the language of a short text in a mixed batch, and passes on phrases to keep', async () => {
     // Short texts take the language of the rest only when the rest agree.
     const agreed = await builtinTranslate.translate([english, 'OK'], 'Spanish', undefined, [' Space Casino ', 'x', 'Space Casino']);
