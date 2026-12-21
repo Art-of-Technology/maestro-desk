@@ -204,10 +204,12 @@ dbTests('authenticated AI assistant', () => {
       // The brand name is passed along as a phrase that must survive.
       const [{ name }] = await sql`select name from workspaces where id = ${workspaceId}`;
       expect(built.mock.calls[0][3]).toEqual([name]);
+      expect(built.mock.calls[0][4]).toBe(false);
       // Formatted messages arrive as a JSON array of text pieces and go back the same way.
       built.mockImplementation(async (texts: string[]) => ({ texts: texts.map(t => 'EN ' + t), flagged: true }));
       const array = await translate({ targetLanguage: 'English', translateFormat: 'array' }, JSON.stringify(['Hola', ' mundo ']));
       expect(await array.json()).toEqual({ text: JSON.stringify(['EN Hola', 'EN  mundo ']), model: 'built-in-translate', cost_micro: 0, flagged: true });
+      expect(built.mock.calls[1][4]).toBe(true);
       expect(createSpy).not.toHaveBeenCalled();
       expect(await balance()).toBe(0);
       const rows = await sql`select action, model, user_id, cost_usd_micro::int from ai_usage_log where workspace_id = ${workspaceId}`;
