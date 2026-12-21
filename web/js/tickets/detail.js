@@ -35,7 +35,7 @@ import {
   AGENT_PREFERRED_LANG, TRANSLATOR_LANGS,
   translateText,
   toggleThreadTranslate, toggleAutoTranslateReplies,
-  setCustomerLanguage, retryCustomerLanguage, hasMessageTranslation, hasSubjectTranslation, ensureConversationTranslation, messageTranslationError,
+  setCustomerLanguage, retryCustomerLanguage, hasMessageTranslation, hasSubjectTranslation, ensureConversationTranslation, messageTranslationError, conversationTranslationError,
   initialiseReplyLanguage, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareAndConfirmCustomerReply, latestCustomerText,
 } from '../ai/translate.js';
 import { aiAction } from '../ai/reply.js';
@@ -472,6 +472,7 @@ export function openTicket(id) {
     </div>` : '';
 
   const threadOn = !!t.translateThread;
+  t.translationError = conversationTranslationError(t);
   const msgsHtml = t.msgs.map((m, i) => {
     let bodyText = m.t;
     let bodyNote = '';

@@ -150,6 +150,22 @@ test('Original stops queued translations, including after a pending failure', as
   expect(t.msgs[1].translation).toBeUndefined();
 });
 
+test('restoring failed text and removing failed messages update the notice without requests', async () => {
+  const t = fixture(); tickets.push(t); failure = true;
+  const original = t.msgs[0].t;
+  await tx.toggleThreadTranslate(t.id, true);
+  failure = false; t.msgs[0].t = 'Texto corregido';
+  await tx.detectAndTranslateThread(t.id);
+  expect(t.translationError).toBeNull();
+  const before = calls; t.msgs[0].t = original;
+  tx.ensureConversationTranslation(t); await Promise.resolve();
+  expect(calls).toBe(before);
+  expect(t.translationError).toContain('Provider unavailable');
+  t.msgs = []; tx.ensureConversationTranslation(t);
+  expect(t.translationError).toBeNull();
+  expect(calls).toBe(before);
+});
+
 test('a failure in one reading language does not block another language', async () => {
   const t = fixture(); tickets.push(t); failure = true;
   await tx.toggleThreadTranslate(t.id, true);

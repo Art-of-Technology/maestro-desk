@@ -65,6 +65,11 @@ export default async(page, screenshotDir)=>{
  await p.waitForFunction(()=>document.body.textContent.includes('Translated Hola nueva consulta'));
  check(count===afterOldFailure+2,'Incoming message translates automatically despite an older failure');
  await p.waitForTimeout(150);check(count===afterOldFailure+2,'Failed messages are not retried automatically');
+ await p.evaluate(async()=>{const t=(await import('/js/core/data.js')).TICKETS[0];window.failedThreadMessage=t.msgs.splice(t.msgs.findIndex(m=>m._uuid==='failed-old'),1)[0];(await import('/js/tickets/detail.js')).openTicket(t.id);});
+ check(await p.locator('.ticket-translation-notice').isHidden(),'Removing a failed message clears its notice without requests');
+ await p.evaluate(async()=>{const t=(await import('/js/core/data.js')).TICKETS[0];t.msgs.push(window.failedThreadMessage);delete window.failedThreadMessage;(await import('/js/tickets/detail.js')).openTicket(t.id);});
+ check(await p.getByRole('button',{name:'Retry translation',exact:true}).isVisible(),'Restoring a failed message restores Retry without requests');
+ check(count===afterOldFailure+2,'Refreshing the failure notice sends no requests');
  fail=false;await p.getByRole('button',{name:'Retry translation',exact:true}).click();
  await p.waitForFunction(()=>document.querySelector('.ticket-translation-notice')?.hidden===true);
  check(count===afterOldFailure+4,'Retry requests only the failed message');

@@ -130,6 +130,13 @@ export function messageTranslationError(ticket, message, index, target = AGENT_P
   return threadFailures.get(ticket)?.get(threadTranslationKey(message, index, target));
 }
 
+export function conversationTranslationError(ticket) {
+  return ticket.translateThread && (
+    (String(ticket.subject || '').trim() && messageTranslationError(ticket, { t: ticket.subject }, 'subject')) ||
+    (ticket.msgs || []).map((message, index) => messageTranslationError(ticket, message, index)).find(Boolean)
+  ) || null;
+}
+
 export async function detectAndTranslateThread(ticketId) {
   const t = TICKETS.find(x => x.id === ticketId);
   if (!t || !t.translateThread) return;
@@ -162,10 +169,7 @@ export async function detectAndTranslateThread(ticketId) {
         await translateItem(message, index);
       }
     } finally {
-      t.translationError = t.translateThread && (
-        (t.subjectTranslation && t.subjectTranslation.t === t.subject && messageTranslationError(t, t.subjectTranslation, 'subject')) ||
-        (t.msgs || []).map((message, index) => messageTranslationError(t, message, index)).find(Boolean)
-      ) || null;
+      t.translationError = conversationTranslationError(t);
       t.translatingThread = false;
       runningThreads.delete(t);
       if (CURRENT_TICKET === ticketId && scope === translationScope()) openTicket(ticketId);
@@ -190,6 +194,7 @@ export function toggleThreadTranslate(ticketId, on) {
 
 // Called after rendering: new messages use saved results or translate once.
 export function ensureConversationTranslation(ticket) {
+  ticket.translationError = conversationTranslationError(ticket);
   if (!ticket.translateThread || runningThreads.has(ticket)) return;
   if ((String(ticket.subject || '').trim() && !hasSubjectTranslation(ticket) && !messageTranslationError(ticket, { t: ticket.subject }, 'subject')) || (ticket.msgs || []).some((m, index) => ['customer', 'agent', 'note', 'ai'].includes(m.r) && String(m.t || '').trim() && !hasMessageTranslation(m) && !messageTranslationError(ticket, m, index))) {
     void detectAndTranslateThread(ticket.id);
