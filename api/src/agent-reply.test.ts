@@ -390,7 +390,10 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
       const reply=await as(`/api/v1/tickets/${inbound}/messages`,{method:'POST',body:JSON.stringify({role:'agent',body:'Hola',reply_language:'Spanish'})});
       expect(reply.status).toBe(201); expect(lastBody.Subject).toBe('Re: Need help');
       expect(inputs[1]).toEqual(['Welcome','Regards, Jodi','Contact us']);
+      expect(Number((await sql`select ai_credits_micro from workspaces where id=${ctx.wsId}`)[0].ai_credits_micro)).toBe(0);
       // Neither unavailable nor flagged wrapper translations may call AI or send mail.
+      await sql`update workspaces set ai_credits_micro=1000000 where id=${ctx.wsId}`;
+      const [before] = await sql`select ai_credits_micro, ai_reserved_micro from workspaces where id=${ctx.wsId}`;
       const blocked = await seedTicket(`AR-${RUN}-translation-blocked`, { email: `blocked-${RUN}@acme.test` });
       for (const result of [null, { texts: ['Need help','Welcome','Regards, Jodi','Contact us'], flagged: true }]) {
         spy.mockResolvedValue(result);
@@ -400,9 +403,9 @@ runDbTests('agent-reply email delivery (DB-backed)', () => {
         expect((await failed.json() as any).error).toContain('Your draft has been kept');
         expect(postmarkCalls).toBe(2);
         expect(await sql`select id from ticket_messages where ticket_id=${blocked}`).toHaveLength(0);
+        expect((await sql`select ai_credits_micro, ai_reserved_micro from workspaces where id=${ctx.wsId}`)[0]).toEqual(before);
       }
       expect(provider).not.toHaveBeenCalled();
-      expect(Number((await sql`select ai_credits_micro from workspaces where id=${ctx.wsId}`)[0].ai_credits_micro)).toBe(0);
     } finally {
       spy.mockRestore(); provider.mockRestore();
       await sql`delete from email_brand_templates where id=${template.id}`;

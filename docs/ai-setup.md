@@ -48,7 +48,7 @@ Translation uses our own service and needs no Anthropic key or AI credit. It nev
   languages, the API answers from it before any credit is reserved and logs
   `ai_usage_log` with model `built-in-translate`, cost 0. The email subject,
   header, signature and footer of a reply take the same route.
-- **Failure:** unsupported languages, an unavailable service or incomplete output return a translation error and keep the draft. `engine: 'ai'` is the explicit paid opt-in used by "Improve with AI". Translate-back and email subject/header/signature/footer translation never opt in. Requests without a target language are rejected rather than sent to AI.
+- **Failure:** unsupported languages, an unavailable service or incomplete output return a translation error and keep the draft. `engine: 'ai'` is the explicit paid opt-in used by "Improve with AI". Translate-back and email subject/header/signature/footer translation never opt in. Built-in requests without a target language are rejected. Explicit paid requests can still describe the target in their prompt.
 - **Safety checks:** the service translates sentence by sentence and retries a
   line as a whole if a number or a name went missing or the length is far off.
   Web and email addresses and the brand name must also come back as written.
