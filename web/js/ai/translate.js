@@ -181,10 +181,31 @@ export async function detectAndTranslateThread(ticketId) {
   return task;
 }
 
+function conversationViewKey(ticket) {
+  const scope = translationScope();
+  return scope ? `respovia-conversation-view:${JSON.stringify([scope, ticket._uuid || ticket.id])}` : null;
+}
+
+export function initialiseConversationView(ticket) {
+  const key = conversationViewKey(ticket);
+  if (ticket.conversationViewKey === key) return;
+  if (ticket.conversationViewKey !== undefined) ticket.translateThread = false;
+  ticket.conversationViewKey = key;
+  if (!key) return;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === 'translated' || saved === 'original') ticket.translateThread = saved === 'translated';
+  } catch { /* Keep the current view if browser storage is unavailable. */ }
+}
+
 export function toggleThreadTranslate(ticketId, on) {
   const t = TICKETS.find(x => x.id === ticketId);
   if (!t) return;
+  initialiseConversationView(t);
   t.translateThread = !!on;
+  if (t.conversationViewKey) try {
+    localStorage.setItem(t.conversationViewKey, on ? 'translated' : 'original');
+  } catch { /* The choice still works until this ticket is unloaded. */ }
   t.translationError = null;
   if (on && !runningThreads.has(t)) threadFailures.delete(t);
   const task = on ? detectAndTranslateThread(ticketId) : undefined;

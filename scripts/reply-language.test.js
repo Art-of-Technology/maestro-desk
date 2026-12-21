@@ -3,7 +3,12 @@ import { test, expect, mock, beforeEach } from 'bun:test';
 let scope = 'user:workspace', answer = 'Spanish', failure = false, release, calls = 0;
 const cacheOptions = [], requests = [];
 const storage = new Map(), tickets = [], customers = [];
-globalThis.localStorage = { getItem: () => null, setItem() {} };
+const localPreferences = new Map();
+let localStorageUnavailable = false;
+globalThis.localStorage = {
+  getItem(key) { if (localStorageUnavailable) throw Error('Storage unavailable'); return localPreferences.get(key) ?? null; },
+  setItem(key, value) { if (localStorageUnavailable) throw Error('Storage unavailable'); localPreferences.set(key, value); },
+};
 globalThis.sessionStorage = { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v) };
 const labels = new Map();
 globalThis.document = { getElementById: id => labels.get(id) };
@@ -28,7 +33,52 @@ const previews = []; let previewAnswer = result => result;
 mock.module('../web/js/ai/reply-preview.js', () => ({ confirmTranslatedReply: async (result, hooks) => { previews.push({ result, hooks }); return previewAnswer(result, hooks); } }));
 const tx = await import('../web/js/ai/translate.js');
 const fixture = () => ({ id:'T1', _uuid:'ticket-1', _detailLoaded:true, msgs:[{ _uuid:'m1',r:'customer',t:'Necesito ayuda con mi cuenta' }] });
-beforeEach(() => { scope='user:workspace'; answer='Spanish'; failure=false; release=null; calls=0; cacheOptions.length=0; requests.length=0; storage.clear(); tickets.length=0; customers.length=0; labels.clear(); });
+beforeEach(() => { scope='user:workspace'; answer='Spanish'; failure=false; release=null; calls=0; cacheOptions.length=0; requests.length=0; storage.clear(); localPreferences.clear(); localStorageUnavailable=false; tickets.length=0; customers.length=0; labels.clear(); });
+
+test('conversation view survives ticket recreation and remembers Original independently per ticket', async () => {
+  const t = fixture(); tickets.push(t);
+  await tx.toggleThreadTranslate(t.id, true);
+  const reopened = fixture(); tx.initialiseConversationView(reopened);
+  expect(reopened.translateThread).toBe(true);
+  const other = { ...fixture(), id: 'T2', _uuid: 'ticket-2' }; tx.initialiseConversationView(other);
+  expect(other.translateThread).not.toBe(true);
+  await tx.toggleThreadTranslate(t.id, false);
+  const original = fixture(); tx.initialiseConversationView(original);
+  expect(original.translateThread).toBe(false);
+  expect([...localPreferences.values()]).toEqual(['original']);
+});
+
+test('conversation choices are isolated across agents, workspaces and signed-out state', async () => {
+  const t = fixture(); tickets.push(t); await tx.toggleThreadTranslate(t.id, true);
+  for (const otherScope of ['other-agent:workspace', 'user:other-workspace', null]) {
+    scope = otherScope; tx.initialiseConversationView(t);
+    expect(t.translateThread).toBe(false);
+    scope = 'user:workspace'; tx.initialiseConversationView(t);
+    expect(t.translateThread).toBe(true);
+  }
+});
+
+test('unavailable or malformed browser storage does not break the conversation toggle', async () => {
+  const t = fixture(); tickets.push(t); localStorageUnavailable = true;
+  await tx.toggleThreadTranslate(t.id, true); tx.initialiseConversationView(t);
+  expect(t.translateThread).toBe(true);
+  await tx.toggleThreadTranslate(t.id, false); tx.initialiseConversationView(t);
+  expect(t.translateThread).toBe(false);
+  localStorageUnavailable = false;
+  localPreferences.set(t.conversationViewKey, 'invalid');
+  const reopened = fixture(); tx.initialiseConversationView(reopened);
+  expect(reopened.translateThread).not.toBe(true);
+});
+
+test('restored translated view uses the current reading language', async () => {
+  const t = fixture(); tickets.push(t); await tx.toggleThreadTranslate(t.id, true);
+  const reopened = fixture(); tickets[0] = reopened;
+  try {
+    tx.setAgentPreferredLang('Finnish'); tx.initialiseConversationView(reopened);
+    tx.ensureConversationTranslation(reopened); await tx.detectAndTranslateThread(reopened.id);
+    expect(reopened.msgs[0].translatedFor).toBe('Finnish');
+  } finally { tx.setAgentPreferredLang('English'); }
+});
 
 test('first outbound subject is previewed, translated back and retained when improving the body', async () => {
   answer = 'English'; previewAnswer = result => result;

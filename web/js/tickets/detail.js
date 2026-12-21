@@ -36,7 +36,7 @@ import {
   translateText,
   toggleThreadTranslate, toggleAutoTranslateReplies,
   setCustomerLanguage, retryCustomerLanguage, hasMessageTranslation, hasSubjectTranslation, ensureConversationTranslation, messageTranslationError, conversationTranslationError,
-  initialiseReplyLanguage, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareAndConfirmCustomerReply, latestCustomerText,
+  initialiseReplyLanguage, initialiseConversationView, ensureCustomerLanguage, customerLanguageStatus, outgoingLanguageStatus, prepareAndConfirmCustomerReply, latestCustomerText,
 } from '../ai/translate.js';
 import { aiAction } from '../ai/reply.js';
 import { showPreviousReplies } from '../ai/previous-replies.js';
@@ -206,6 +206,7 @@ export function openTicket(id) {
   void loadCloseReminder(t, { force: entering });
   if (entering) void loadTemplateFavourites();
   initialiseReplyLanguage(t);
+  initialiseConversationView(t);
   setCurrentPage('tickets');
   document.body.dataset.currentPage = 'tickets';
   highlightNav('tickets');
