@@ -8,7 +8,7 @@ export function mountLanguageAvailability(select, hint) {
   let languages = null, pending = false;
   const current = () => select.isConnected && hint.isConnected && jwt === getJwt() && workspace === getWorkspaceId();
   const paint = () => {
-    if (!current()) return;
+    if (!current() || (pending && languages === null)) return;
     for (const option of select.options) {
       if (!option.value) continue;
       const status = languages === null ? 'availability unknown'

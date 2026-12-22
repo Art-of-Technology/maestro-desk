@@ -40,6 +40,15 @@ test('reopening refreshes newly installed languages and deduplicates concurrent 
   expect(select.options[3].textContent).toBe('German (translation available)');
 });
 
+test('changing language during initial loading does not announce a failure', async () => {
+  release = true;
+  const { select, hint } = fixture();
+  select.value = 'German'; select.dispatchEvent(new Event('change'));
+  expect(hint.textContent).toBe('Checking translation availability…');
+  release(); await tick();
+  expect(hint.textContent).toContain('You can still write in German');
+});
+
 test('empty, malformed and failed responses mean unknown, clearing stale availability', async () => {
   const { select, hint } = fixture(); await tick();
   for (const value of [[], null, [null]]) {
