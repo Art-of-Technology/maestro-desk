@@ -146,6 +146,15 @@ class PackagesTest(unittest.TestCase):
             restored.restore()
         self.assertTrue(restored.installed('de'))
 
+    def test_failed_status_write_does_not_leave_a_phantom_download(self):
+        with patch.object(Path, 'write_text', side_effect=OSError('Storage unavailable')), patch('packages.threading.Thread') as worker:
+            with self.assertRaises(OSError):
+                self.installer.start('de')
+            worker.assert_not_called()
+        self.assertIsNone(self.installer.active)
+        entry = next(item for item in self.installer.listing()['languages'] if item['code'] == 'de')
+        self.assertEqual(entry['status'], 'available')
+
 
 if __name__ == '__main__':
     unittest.main()

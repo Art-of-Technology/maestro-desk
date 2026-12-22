@@ -78,10 +78,11 @@ class Installer:
 
     def state(self, code, status, message=None):
         with self.lock:
-            self.states[code] = {'status': status, 'message': message}
+            updated = {**self.states, code: {'status': status, 'message': message}}
             temporary = self.root / 'status.tmp'
-            temporary.write_text(json.dumps(self.states))
+            temporary.write_text(json.dumps(updated))
             os.replace(temporary, self.root / 'status.json')
+            self.states = updated
 
     def installed(self, code):
         return code == 'en' or ((code, 'en') in self.engine.pairs and ('en', code) in self.engine.pairs)
