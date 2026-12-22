@@ -1,3 +1,4 @@
+import { mountLanguageAvailability } from '../ai/language-availability.js';
 export { applySentStatus };
 import { can, applyPermissionControls } from '../core/permissions.js';
 import { statusChoice, statusLabel, selectedStatus, statusSelectOptions, loadStatusOptions, statusOptionsState } from './status-options.js';
@@ -534,8 +535,9 @@ export function openTicket(id) {
       <span id="customer-language-${id}" role="status" aria-live="polite">${window.escHtml(customerLanguageStatus(t))}</span>
       <button id="retry-language-${id}" class="btn btn-sm" data-action="td.retryCustomerLanguage" data-ticket-id="${window.escAttr(id)}" ${t.detectedCustomerLang || t.detectingCustomerLanguage ? 'hidden' : ''}>Retry detection</button>
       <label class="reply-language-choice">Customer language
-        <select class="filter-select" aria-label="Customer language" data-change-action="td.setCustomerLang" data-ticket-id="${window.escAttr(id)}"><option value="">Detect automatically</option>${langOptions}</select>
+        <select id="customer-language-select-${id}" aria-describedby="translation-availability-${id}" class="filter-select" aria-label="Customer language" data-change-action="td.setCustomerLang" data-ticket-id="${window.escAttr(id)}"><option value="">Detect automatically</option>${langOptions}</select>
       </label>
+      <p id="translation-availability-${id}" role="status"></p>
       <label class="auth-check" style="margin:0">
         <input type="checkbox" ${t.autoTranslateReplies?'checked':''} data-change-action="td.toggleAutoTranslate" data-ticket-id="${window.escAttr(id)}">
         <span>Send replies in customer language</span>
@@ -789,6 +791,7 @@ export function openTicket(id) {
         </aside>
       </div>
     </div>`;
+  mountLanguageAvailability(document.getElementById(`customer-language-select-${id}`), document.getElementById(`translation-availability-${id}`));
   applyPermissionControls(main);
   syncTicketLayout(id);
   syncRoute('tickets', id);
