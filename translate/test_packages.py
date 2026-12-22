@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
 import tarfile
 import tempfile
@@ -113,11 +114,37 @@ class PackagesTest(unittest.TestCase):
         self.assertEqual(self.installer.states['de']['status'], 'failed')
 
     def test_invalid_saved_status_does_not_block_existing_languages(self):
-        for value in ('null', '[]', '{"de": "invalid"}'):
+        for value in ('null', '[]', '{"de": "invalid"}', '{"de": {}}', '{"de": {"status": "unknown"}}',
+                      '{"de": {"status": "failed", "message": 7}}'):
             (self.root / 'status.json').write_text(value)
             restored = Installer(self.engine, self.root, {'de': self.entry})
             restored.restore()
             self.assertTrue(restored.installed('es'))
+            entry = next(item for item in restored.listing()['languages'] if item['code'] == 'de')
+            self.assertEqual(entry['status'], 'available')
+            self.assertIsNone(entry['message'])
+
+    def test_missing_restored_directions_are_not_activated_and_can_be_repaired(self):
+        for missing in (('de-en',), ('de-en', 'en-de')):
+            self.run_install()
+            for pair in missing:
+                shutil.rmtree(self.root / 'de' / pair)
+            restored = Installer(SimpleNamespace(pairs={}), self.root, {'de': self.entry})
+            restored.check = lambda folder: None
+            restored.restore()
+            self.assertFalse(restored.installed('de'))
+            self.assertEqual(restored.states['de']['status'], 'failed')
+            with patch('packages.threading.Thread') as worker:
+                restored.start('de')
+                worker.return_value.start.assert_called_once()
+
+    def test_restoration_does_not_require_writable_status_storage(self):
+        self.run_install()
+        restored = Installer(SimpleNamespace(pairs={}), self.root, {'de': self.entry})
+        restored.check = lambda folder: None
+        with patch.object(Path, 'write_text', side_effect=PermissionError('Read-only storage')):
+            restored.restore()
+        self.assertTrue(restored.installed('de'))
 
 
 if __name__ == '__main__':

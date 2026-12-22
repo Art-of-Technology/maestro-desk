@@ -18,6 +18,11 @@ dbTests('Platform Admin translation languages', () => {
       calls++;
       expect(String(input)).toStartWith('https://translator.invalid/admin/languages');
       expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer service-secret');
+      if (options?.method === 'POST') {
+        const [audit] = await sql`select metadata from audit_events where actor_user_id=${user.user.id}
+          and action='translation_language.install_requested' order by created_at desc limit 1`;
+        expect(audit?.metadata).toEqual({ language: 'de' });
+      }
       if (unavailable) throw new Error('service-secret');
       return Response.json(result);
     }) as typeof fetch;
@@ -40,6 +45,10 @@ dbTests('Platform Admin translation languages', () => {
         '{"language":"private free text","url":"https://private.invalid"}') value`;
       expect(facts.value).toEqual({});
       unavailable = true;
+      expect((await app.request(path + '/install', { method: 'POST', headers, body: '{"code":"de"}' })).status).toBe(503);
+      const [requests] = await sql`select count(*)::int total from audit_events where actor_user_id=${user.user.id}
+        and action='translation_language.install_requested'`;
+      expect(requests.total).toBe(2);
       const outage = await app.request(path, { headers });
       expect(outage.status).toBe(503); expect(await outage.text()).not.toContain('service-secret');
       await sql`update users set is_platform_admin=false where id=${user.user.id}`;

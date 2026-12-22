@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { bodyLimit } from 'hono/body-limit';
 import { env } from '../lib/env.js';
 import { getDb } from '../lib/db.js';
-import { writeAudit } from '../middleware/platform-admin.js';
 
 // Mounted inside god, after requirePlatformAdmin; the service key never reaches the browser.
 export const translationLanguages = new Hono();
@@ -42,13 +41,16 @@ translationLanguages.get('/', async c => {
 translationLanguages.post('/install', async c => {
   const input = z.object({ code: Code }).strict().safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ error: 'Choose a language from the catalogue.' }, 400);
-  const [bucket] = await getDb()`select id from workspaces where is_unrouted_bucket=true`;
-  if (!bucket) return c.json({ error: 'Platform configuration is unavailable.' }, 503);
   try {
+    const sql = getDb();
+    const [bucket] = await sql`select id from workspaces where is_unrouted_bucket=true`;
+    if (!bucket) return c.json({ error: 'Platform configuration is unavailable.' }, 503);
+    // Fail closed: the usual best-effort audit helper cannot guarantee a recorded request.
+    await sql`insert into audit_events (workspace_id, actor_user_id, action, target_type, metadata)
+      values (${bucket.id}, ${c.get('userId')}, 'translation_language.install_requested', 'platform',
+        ${sql.json({ language: input.data.code })})`;
     const result = await service(input.data.code);
     if ('error' in result) return c.json(result, 409);
-    await writeAudit({ workspaceId: bucket.id, actorUserId: c.get('userId'), action: 'translation_language.install_requested',
-      targetType: 'platform', metadata: { language: input.data.code } });
     return c.json(result, 202);
   } catch { return c.json({ error: 'Installation could not be confirmed. Refresh the list before trying again.' }, 503); }
 });

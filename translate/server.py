@@ -430,12 +430,16 @@ def load():
     ENGINE = Engine()
     try:
         ENGINE.check_models()
-        from packages import Installer
-        INSTALLER = Installer(ENGINE, os.environ.get('PACKAGES_DIR', '/data/packages'))
-        INSTALLER.restore()
     except BaseException as error:  # stay unhealthy: the deploy's health check fails
         print("model check failed:", type(error).__name__, error, flush=True)
         return
+    try:
+        from packages import Installer
+        INSTALLER = Installer(ENGINE, os.environ.get('PACKAGES_DIR', '/data/packages'))
+        INSTALLER.restore()
+    except Exception as error:
+        INSTALLER = None
+        print('optional package storage unavailable:', type(error).__name__, flush=True)
     READY.set()
     while True:  # let go of models nobody has used for a while
         time.sleep(30)
@@ -472,6 +476,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(401, {"error": "Unauthorized"})
             if not READY.is_set():
                 return self.reply(503, {"error": "Loading"})
+            if self.path == '/admin/languages' and INSTALLER is None:
+                return self.reply(503, {'error': 'Package storage is unavailable. Contact the platform operator.'})
             return self.reply(200, INSTALLER.listing() if self.path == '/admin/languages' else ENGINE.languages())
         self.reply(404, {"error": "Not found"})
 
@@ -481,6 +487,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(401, {'error': 'Unauthorized'})
             if not READY.is_set():
                 return self.reply(503, {'error': 'Loading'})
+            if INSTALLER is None:
+                return self.reply(503, {'error': 'Package storage is unavailable. Contact the platform operator.'})
             try:
                 length = int(self.headers.get('Content-Length') or 0)
                 if not 0 < length <= 256:

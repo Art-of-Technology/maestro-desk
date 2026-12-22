@@ -36,8 +36,9 @@ Translation uses our own service and needs no Anthropic key or AI credit. It nev
 
 - **Service:** `translate/` in this repo. It runs the University of Helsinki
   Opus-MT "tc-big" models (licence CC-BY 4.0, credit: Helsinki-NLP / OPUS-MT,
-  Tiedemann et al.) with CTranslate2. The models are baked into the image at
-  pinned revisions; the running container downloads nothing and logs no text.
+  Tiedemann et al.) with CTranslate2. The baseline models are baked into the image
+  at pinned revisions. Optional language packages download from the pinned GitHub
+  release catalogue when an admin installs them. The service logs no message text.
   It has no public address: only the API reaches it, at `TRANSLATE_URL`.
 - **Languages loaded today:** English, Spanish, Finnish. Pairs without English
   go through English. `GET /api/v1/ai/status` lists them as

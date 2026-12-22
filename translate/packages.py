@@ -18,6 +18,15 @@ FILES = {'model.bin', 'config.json', 'source.spm', 'target.spm', 'shared_vocabul
 ACTIVE = {'downloading', 'checking', 'installing'}
 
 
+def validate(folder, code):
+    pairs = {f'en-{code}', f'{code}-en'}
+    if {path.name for path in folder.iterdir() if path.is_dir()} != pairs:
+        raise ValueError('Incomplete package')
+    for pair in pairs:
+        if not all((folder / pair / name).is_file() for name in ('model.bin', 'config.json', 'source.spm', 'target.spm')):
+            raise ValueError('Incomplete package')
+
+
 def unpack(archive, destination, code):
     pairs = {f'en-{code}', f'{code}-en'}
     with tarfile.open(archive, 'r:gz') as tar:
@@ -40,9 +49,7 @@ def unpack(archive, destination, code):
                 path.parent.mkdir(exist_ok=True)
                 with tar.extractfile(member) as source, path.open('wb') as target:
                     shutil.copyfileobj(source, target)
-        for pair in pairs:
-            if not all((destination / pair / name).is_file() for name in ('model.bin', 'config.json', 'source.spm', 'target.spm')):
-                raise ValueError('Incomplete package')
+        validate(destination, code)
 
 
 class Installer:
@@ -53,10 +60,19 @@ class Installer:
         # shortcut: one replica owns this volume; add process coordination before scaling.
         self.lock = threading.RLock()
         self.active = None
+        self.states = {}
         try:
-            self.states = json.loads((self.root / 'status.json').read_text())
-            if not isinstance(self.states, dict) or any(not isinstance(value, dict) for value in self.states.values()):
-                self.states = {}
+            saved = json.loads((self.root / 'status.json').read_text())
+            if isinstance(saved, dict):
+                for code, value in saved.items():
+                    if code not in self.catalogue or not isinstance(value, dict):
+                        continue
+                    status, message = value.get('status'), value.get('message')
+                    if not isinstance(status, str) or status not in ACTIVE | {'available', 'installed', 'failed'}:
+                        continue
+                    if message is not None and (not isinstance(message, str) or len(message) > 300):
+                        continue
+                    self.states[code] = {'status': status, 'message': message}
         except (OSError, ValueError):
             self.states = {}
 
@@ -94,17 +110,19 @@ class Installer:
             try:
                 if (folder / 'ready').read_text() != entry['sha256']:
                     raise ValueError('Package version changed')
+                validate(folder, code)
                 self.check(folder)
                 self.activate(code, folder)
-                self.state(code, 'installed')
+                # Recovery must work even when storage cannot accept status writes.
+                self.states[code] = {'status': 'installed', 'message': None}
             except FileNotFoundError:
                 if self.states.get(code, {}).get('status') in ACTIVE | {'installed'}:
-                    self.state(code, 'failed', 'Installation was interrupted. Choose Retry installation.')
+                    self.states[code] = {'status': 'failed', 'message': 'Installation was interrupted. Choose Retry installation.'}
             except Exception:
-                self.state(code, 'failed', 'The installed package could not be checked. Choose Retry installation.')
+                self.states[code] = {'status': 'failed', 'message': 'The installed package could not be checked. Choose Retry installation.'}
         for path in self.root.glob('.install-*'):
             if path.is_dir():
-                shutil.rmtree(path)
+                shutil.rmtree(path, ignore_errors=True)
 
     def start(self, code):
         with self.lock:
