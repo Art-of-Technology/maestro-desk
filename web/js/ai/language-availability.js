@@ -29,7 +29,7 @@ export function mountLanguageAvailability(select, hint) {
       const status = await getAIStatus();
       // An empty list also represents a service outage, not missing packages.
       languages = Array.isArray(status?.builtin_translation) && status.builtin_translation.length
-        && status.builtin_translation.every(language => typeof language === 'string')
+        && status.builtin_translation.every(language => typeof language === 'string' && language.trim())
         ? status.builtin_translation : null;
     } catch {
       languages = null;

@@ -51,7 +51,7 @@ test('changing language during initial loading does not announce a failure', asy
 
 test('empty, malformed and failed responses mean unknown, clearing stale availability', async () => {
   const { select, hint } = fixture(); await tick();
-  for (const value of [[], null, [null]]) {
+  for (const value of [[], null, [null], [''], ['   ']]) {
     response = { builtin_translation: value };
     select.dispatchEvent(new Event('focus')); await tick();
     expect(select.options[1].textContent).toContain('availability unknown');
