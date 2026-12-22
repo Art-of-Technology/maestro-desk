@@ -1,0 +1,32 @@
+{
+  "fr": {
+    "name": "French",
+    "bytes": 125839769,
+    "sha256": "0906b01441c8a3133458c3a478c67809c643340eb7705c54eb55fc0c1c016006",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-fr-v1.tar.gz"
+  },
+  "de": {
+    "name": "German",
+    "bytes": 129398244,
+    "sha256": "e681359c8eea994456d34e8cfc06009301c1d81a37aea8580b1d5a6f0aef0f99",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-de-v1.tar.gz"
+  },
+  "it": {
+    "name": "Italian",
+    "bytes": 139204361,
+    "sha256": "d499c40c80975c0c7ce8c8ab103f10ee7394670a72a7c03ee9ef38ed10786de0",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-it-v1.tar.gz"
+  },
+  "nl": {
+    "name": "Dutch",
+    "bytes": 135286157,
+    "sha256": "51f42216f9a9dc4f87e0b142c48cb1d69f476110b4394a9f9681a5fff76a6d8f",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-nl-v1.tar.gz"
+  },
+  "sv": {
+    "name": "Swedish",
+    "bytes": 133285962,
+    "sha256": "85c457218e4c5bafcbc456b96f4bd309ca8dce2e322356e21e3084faa9eb220d",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-sv-v1.tar.gz"
+  }
+}

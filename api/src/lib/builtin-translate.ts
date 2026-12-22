@@ -18,7 +18,7 @@ const LANGUAGE_CODES: Partial<Record<SupportedLanguage, string>> = {
 
 // The language list is a tiny lookup: a service that does not answer it at
 // once is treated as down, so callers can report the failure promptly.
-const LANGUAGES_TTL_MS = 10 * 60 * 1000, LANGUAGES_RETRY_MS = 30 * 1000, TIMEOUT_MS = 20000, LANGUAGES_TIMEOUT_MS = 2000;
+const LANGUAGES_TTL_MS = 30 * 1000, LANGUAGES_RETRY_MS = 30 * 1000, TIMEOUT_MS = 20000, LANGUAGES_TIMEOUT_MS = 2000;
 const MAX_TEXTS = 80, MAX_CHARS = 40000;
 const MIN_PASSAGE_CHARS = 40;
 let loaded: { at: number; ttl: number; pairs: Set<string> } | null = null;

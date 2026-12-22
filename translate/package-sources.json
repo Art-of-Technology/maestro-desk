@@ -1,0 +1,7 @@
+{
+  "fr": {"name":"French","models":{"en-fr":{"revision":"dd7f6540a7a48a7f4db59e5c0b9c42c8eea67f18","license":"apache-2.0"},"fr-en":{"revision":"c4aed37b318c763fd177aa449b44e3b783cc6c02","license":"apache-2.0"}}},
+  "de": {"name":"German","models":{"en-de":{"revision":"6183067f769a302e3861815543b9f312c71b0ca4","license":"cc-by-4.0"},"de-en":{"revision":"1a922f3b32a8e809e17a47d4b32142d8105924e5","license":"apache-2.0"}}},
+  "it": {"name":"Italian","models":{"en-it":{"revision":"be5a254d936f1a8c8da080406ca582a6615e6658","license":"apache-2.0"},"it-en":{"revision":"42556a0848fc726f4d27399f20b19ff6f01afe11","license":"apache-2.0"}}},
+  "nl": {"name":"Dutch","models":{"en-nl":{"revision":"8aad73b34ff36c090e7fc8a2eb7e2e7cca235d31","license":"apache-2.0"},"nl-en":{"revision":"48af999f2c59b10c05ca6e008dcedc07677a9b15","license":"apache-2.0"}}},
+  "sv": {"name":"Swedish","models":{"en-sv":{"revision":"cec444c9ac08a87fcfcd172f2e6be8e112fda53c","license":"apache-2.0"},"sv-en":{"revision":"202cf6240046bd8b6d08c207ee751ffd630d7ba8","license":"apache-2.0"}}}
+}
