@@ -26,6 +26,7 @@ function _node() {
     setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
     addEventListener() {}, removeEventListener() {},
     querySelector() { return null; }, querySelectorAll() { return []; },
+    closest() { return null; },
     innerHTML: '', outerHTML: '', textContent: '', value: '',
     focus() {}, blur() {}, click() {}, scrollIntoView() {},
     getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),

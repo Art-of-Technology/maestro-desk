@@ -1,3 +1,4 @@
+import { mountLanguageAvailability } from '../ai/language-availability.js';
 import { renderTagControls, mountTagControls, scheduleTagSuggestions } from './tag-controls.js';
 // Full-page new-ticket composer. Creation happens only on explicit Save or Send.
 // The existing ticket/draft/upload funnel remains responsible for retries.
@@ -185,7 +186,11 @@ function suggestLanguage() {
     // Never switch the language under an agent who has chosen one or is already writing.
     if (language && !NT.languageTouched && !NT.messageTouched && !NT.busy && !NT.createdTicket && !select?.value) {
       NT.replyLanguage = language;
-      if (select) select.value = language;
+      if (select) {
+        select.value = language;
+        // Refresh the local hint without treating the suggestion as an agent choice.
+        select.dispatchEvent(new Event('change'));
+      }
     }
     showLanguageHint();
   }, () => { /* The hint already says there is no suggestion. */ }, { join: true });
@@ -647,8 +652,8 @@ function renderWorkspace() {
       </button><button type="button" class="btn btn-sm composer-tool" data-action="nt.preview" aria-label="Preview message" title="Preview message">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
       </button></div>
-      <label for="nt2-language">Reply language</label><select class="form-input" id="nt2-language" data-change-action="nt.language" aria-describedby="nt2-language-hint"><option value="">As written</option>${TRANSLATOR_LANGS.map(lang => `<option ${NT.replyLanguage === lang ? 'selected' : ''}>${lang}</option>`).join('')}</select>
-      <p class="nt-language-hint" id="nt2-language-hint" role="status">${window.escHtml(languageHint(customer, NT.replyLanguage))}</p></div>
+      <label for="nt2-language">Reply language</label><select class="form-input" id="nt2-language" data-change-action="nt.language" aria-describedby="nt2-language-hint nt2-translation-availability"><option value="">As written</option>${TRANSLATOR_LANGS.map(lang => `<option value="${lang}" ${NT.replyLanguage === lang ? 'selected' : ''}>${lang}</option>`).join('')}</select>
+      <p class="nt-language-hint" id="nt2-language-hint" role="status">${window.escHtml(languageHint(customer, NT.replyLanguage))}</p><p class="nt-language-hint" id="nt2-translation-availability" role="status"></p></div>
       <div class="template-favourites" id="nt-favourites" aria-label="Favourite response templates">${favouritesRow('new-ticket', 'nt.favourite')}</div>
       <label class="form-label" for="nt2-msg">Message to the customer</label>
       <div id="compose-new-ticket" class="compose-area compose-rich nt-rich-editor" data-rich="1" aria-label="Message to the customer" hidden></div>
@@ -702,6 +707,7 @@ function renderWorkspace() {
     if (event.shiftKey && document.activeElement === nodes[0]) { event.preventDefault(); nodes.at(-1)?.focus(); }
     else if (!event.shiftKey && document.activeElement === nodes.at(-1)) { event.preventDefault(); nodes[0]?.focus(); }
   });
+  mountLanguageAvailability(document.getElementById('nt2-language'), document.getElementById('nt2-translation-availability'));
   document.getElementById('nt-subj')?.focus();
 }
 
