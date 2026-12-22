@@ -421,17 +421,25 @@ class Engine:
 
 
 ENGINE = None
+INSTALLER = None
 READY = threading.Event()
 
 
 def load():
-    global ENGINE
+    global ENGINE, INSTALLER
     ENGINE = Engine()
     try:
         ENGINE.check_models()
     except BaseException as error:  # stay unhealthy: the deploy's health check fails
         print("model check failed:", type(error).__name__, error, flush=True)
         return
+    try:
+        from packages import Installer
+        INSTALLER = Installer(ENGINE, os.environ.get('PACKAGES_DIR', '/data/packages'))
+        INSTALLER.restore()
+    except Exception as error:
+        INSTALLER = None
+        print('optional package storage unavailable:', type(error).__name__, flush=True)
     READY.set()
     while True:  # let go of models nobody has used for a while
         time.sleep(30)
@@ -463,15 +471,39 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.reply(200 if READY.is_set() else 503, {"ok": READY.is_set()})
-        if self.path == "/languages":
+        if self.path in ("/languages", "/admin/languages"):
             if not self.allowed():
                 return self.reply(401, {"error": "Unauthorized"})
             if not READY.is_set():
                 return self.reply(503, {"error": "Loading"})
-            return self.reply(200, ENGINE.languages())
+            if self.path == '/admin/languages' and INSTALLER is None:
+                return self.reply(503, {'error': 'Package storage is unavailable. Contact the platform operator.'})
+            return self.reply(200, INSTALLER.listing() if self.path == '/admin/languages' else ENGINE.languages())
         self.reply(404, {"error": "Not found"})
 
     def do_POST(self):
+        if self.path == '/admin/languages/install':
+            if not self.allowed():
+                return self.reply(401, {'error': 'Unauthorized'})
+            if not READY.is_set():
+                return self.reply(503, {'error': 'Loading'})
+            if INSTALLER is None:
+                return self.reply(503, {'error': 'Package storage is unavailable. Contact the platform operator.'})
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+                if not 0 < length <= 256:
+                    return self.reply(400, {'error': 'Invalid request'})
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) != {'code'} or not isinstance(body['code'], str):
+                    return self.reply(400, {'error': 'Invalid request'})
+                INSTALLER.start(body['code'])
+                return self.reply(202, INSTALLER.listing())
+            except (ValueError, UnicodeDecodeError):
+                return self.reply(400, {'error': 'Choose a language from the catalogue.'})
+            except RuntimeError as error:
+                return self.reply(409, {'error': str(error)})
+            except Exception:
+                return self.reply(503, {'error': 'Installation could not start. Try again later.'})
         if self.path != "/translate":
             return self.reply(404, {"error": "Not found"})
         if not self.allowed():

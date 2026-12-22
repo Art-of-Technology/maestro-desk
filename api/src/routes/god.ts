@@ -1,4 +1,5 @@
 import { safeError } from '../lib/diagnostics.js';
+import { translationLanguages } from './translation-languages.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { requirePlatformAdmin, writeAudit } from '../middleware/platform-admin.js';
@@ -30,6 +31,7 @@ import {
 export const god = new Hono();
 
 god.use('*', requirePlatformAdmin);
+god.route('/translation-languages', translationLanguages);
 god.use('/brands/:id/*', async (c, next) => {
   const [brand] = await getDb()`select id from workspaces where id = ${c.req.param('id')} and deleted_at is null`;
   if (!brand) return c.json({ error: 'Brand not found' }, 404);

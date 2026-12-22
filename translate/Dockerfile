@@ -2,16 +2,16 @@
 # translate, Dockerfile = translate/Dockerfile). Internal only: no domain.
 #
 # Models: University of Helsinki Opus-MT "tc-big" (CC-BY 4.0), converted to
-# CTranslate2 int8 at build time and baked into the image, so the running
-# container downloads nothing. A folder /models/<source>-<target> is one
+# CTranslate2 int8 at build time and baked into the image. A folder
+# /models/<source>-<target> is one
 # direction; pairs without English go through English.
 #
-# To add a language: add its two models to MODELS below (to and from
-# English) and add two COPY lines. The API already knows the language codes
-# (LANGUAGE_CODES in api/src/lib/builtin-translate.ts).
-FROM python:3.11-slim AS convert
+# Platform Admins install additional verified packages through Settings.
+# Mount persistent storage at /data; see docs/ai-setup.md for catalogue updates.
+FROM python:3.11-slim AS tooling
 RUN pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir "transformers==4.57.6" "sentencepiece==0.2.3" "ctranslate2==4.9.3" "huggingface_hub==0.36.2"
+FROM tooling AS convert
 COPY convert.py /convert.py
 # name=repository@revision (the revision pins the exact model files)
 ENV MODELS="es-en=Helsinki-NLP/opus-mt-tc-big-cat_oci_spa-en@bf61da0ad53492bb780ec0b2c52981b9c95332e9 fi-en=Helsinki-NLP/opus-mt-tc-big-fi-en@956e13710061738d21f677e4ed16a56546511c0f en-es=Helsinki-NLP/opus-mt-tc-big-en-es@8f4d4924189681076e9c642b2fd85278d793fd4d en-fi=Helsinki-NLP/opus-mt-tc-big-en-fi@8e570bbad861fb72104883353cf307ce1fe7b5e0"
@@ -25,7 +25,8 @@ COPY --from=convert /models/es-en /models/es-en
 COPY --from=convert /models/fi-en /models/fi-en
 COPY --from=convert /models/en-es /models/en-es
 COPY --from=convert /models/en-fi /models/en-fi
-COPY server.py terms.json /app/
+COPY server.py terms.json packages.py check_package.py catalogue.json /app/
+RUN mkdir -p /data/packages && chown -R translate:translate /data
 USER translate
 # Large blocks (model weights) are given back to the system the moment a model
 # is unloaded, instead of being kept for reuse; few arenas keep the rest small.

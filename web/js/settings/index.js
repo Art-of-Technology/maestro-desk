@@ -1,4 +1,6 @@
 import { can } from '../core/permissions.js';
+import { isPlatformAdmin } from '../core/auth-client.js';
+import { settingsTranslationLanguages } from './translation-languages.js';
 import { settingsSpamContacts } from './spam-contacts.js';
 import { renderPersonalAppearance, cancelAppearancePreview } from './personal-appearance.js';
 // ─── Settings ────────────────────────────────────────────────────────────────
@@ -55,6 +57,7 @@ export function renderSettings() {
     {k:'profile',       l:'Profile'},
     {k:'notifications', l:'Notifications'},
     {k:'language',      l:'Language'},
+    ...(isPlatformAdmin() ? [{k:'translation-languages', l:'Translation languages'}] : []),
     {k:'display',       l:'Appearance'},
     {k:'appearance',    l:'Brand & portal', heading:'Brand settings'},
     ...(can('admin.settings') ? [{k:'email', l:'Email branding'}] : []),
@@ -76,6 +79,7 @@ export function renderSettings() {
   else if (SETTINGS_TAB === 'ai')            panel = settingsAI();
   else if (SETTINGS_TAB === 'knowledge-base') panel = settingsKnowledgeBase();
   else if (SETTINGS_TAB === 'language')      panel = settingsLanguage();
+  else if (SETTINGS_TAB === 'translation-languages') panel = settingsTranslationLanguages();
   else if (SETTINGS_TAB === 'spam-contacts') panel = settingsSpamContacts();
   else if (SETTINGS_TAB === 'email')         panel = settingsEmailBranding();
   else if (SETTINGS_TAB === 'sender-domain') panel = settingsSenderDomain();
@@ -703,7 +707,7 @@ function settingsLanguage() {
         </select>
       </div>
       <div style="font-size:11px;color:var(--ink3);font-family:'DM Mono',monospace;margin-top:8px">
-        Preferred language: ${AGENT_PREFERRED_LANG}. English, Spanish and Finnish are translated by Respovia without AI credit. Unsupported languages are not sent to AI automatically.
+        Preferred language: ${AGENT_PREFERRED_LANG}. Installed languages are translated by Respovia without AI credit. Platform Admins can add compatible packages under Settings → Translation languages. Unsupported languages are not sent to AI automatically.
       </div>
       <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:13px;color:var(--ink2);line-height:1.5">
         <input type="checkbox" id="set-reply-preview" data-change-action="settings.setReplyPreview" ${replyPreviewEnabled() ? 'checked' : ''} style="margin-top:3px">

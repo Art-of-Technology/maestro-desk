@@ -3,9 +3,22 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402
+
+
+class Startup(unittest.TestCase):
+    def test_optional_storage_failure_keeps_baseline_translation_ready(self):
+        with patch.object(server, 'Engine') as engine, patch('packages.Installer', side_effect=OSError('Storage unavailable')), \
+                patch.object(server, 'READY', server.threading.Event()), patch.object(server, 'INSTALLER', None), \
+                patch.object(server, 'ENGINE', None), patch.object(server.time, 'sleep', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                server.load()
+            engine.return_value.check_models.assert_called_once()
+            self.assertTrue(server.READY.is_set())
+            self.assertIsNone(server.INSTALLER)
 
 
 class FakeEngine(server.Engine):

@@ -1,0 +1,122 @@
+{
+  "fr": {
+    "name": "French",
+    "bytes": 125839769,
+    "sha256": "0906b01441c8a3133458c3a478c67809c643340eb7705c54eb55fc0c1c016006",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-fr-v1.tar.gz",
+    "files": {
+      "en-fr/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "en-fr/MODEL_CARD.md": "695f64a07925db14e3e2f9d0f2074ef8ac86e4d43939451fae5603683dba90a6",
+      "en-fr/NOTICE.txt": "e5bebfd013e008daa663098b725748c30245ac0e33de503d6310e2ba4352aa20",
+      "en-fr/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "en-fr/model.bin": "236b63e3029611a328693d704067ebdd75b800e5b3011cdec3dad4287fd29a36",
+      "en-fr/shared_vocabulary.json": "a157eb51a42817dd1ae4bc46cecf66e591ab32641df936da292bd09f2728631b",
+      "en-fr/source.spm": "173e9f493a668fe396d599e28d414a201193094e6ffd7a4678e5aab0f6d3d838",
+      "en-fr/target.spm": "78d0e717c77053f1c4b856d8661d9cb87c64f083a35418c087b9146300e4f585",
+      "fr-en/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "fr-en/MODEL_CARD.md": "a923263e9691f40ce7c9afe5d59f6296051439ae7776a158d18d57258be48195",
+      "fr-en/NOTICE.txt": "6d438fc4007d1a13350df29759608ea78d20a9346fdb19931b5e2af4b593c0cc",
+      "fr-en/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "fr-en/model.bin": "8c070c110a94dca4693be7c93ecbfdd09bce99eefbf902b1e7b45cbea2a10fd4",
+      "fr-en/shared_vocabulary.json": "a157eb51a42817dd1ae4bc46cecf66e591ab32641df936da292bd09f2728631b",
+      "fr-en/source.spm": "78d0e717c77053f1c4b856d8661d9cb87c64f083a35418c087b9146300e4f585",
+      "fr-en/target.spm": "173e9f493a668fe396d599e28d414a201193094e6ffd7a4678e5aab0f6d3d838"
+    }
+  },
+  "de": {
+    "name": "German",
+    "bytes": 129398244,
+    "sha256": "e681359c8eea994456d34e8cfc06009301c1d81a37aea8580b1d5a6f0aef0f99",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-de-v1.tar.gz",
+    "files": {
+      "en-de/LICENSE.txt": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
+      "en-de/MODEL_CARD.md": "7625de996b7c4c51c217095941cf2e27d2b5cc5b4cd695c382882679f2f53710",
+      "en-de/NOTICE.txt": "badc4ffb703805bbd73ace6037aa09fe21e7c8382345b5a6f2fe1f3d33479b14",
+      "en-de/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "en-de/model.bin": "3cad348e65aa400a0fce83b2b89a876030092e108ebc5a824ac1def6c76957b2",
+      "en-de/shared_vocabulary.json": "fa4c8d666c582ad39892a2ae5d4ded1b0ddde4b49dc784a7fcbd73940f9fa13e",
+      "en-de/source.spm": "678f2a1177d8389f67b66299762dcc4fc567e89b07e212ba91b0c56daecf47ce",
+      "en-de/target.spm": "bbd1f495eea99c8e21ae086d9146e0fa7b096c3dfdd9ba07ab8b631889df5c9b",
+      "de-en/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "de-en/MODEL_CARD.md": "ae6f262ce3e16c3ee213703b6e89bdc744e6c8d784a1f286a3de8abc86667e89",
+      "de-en/NOTICE.txt": "82f353a0c5167031bdd5f134b799026857bb58c3a364defeac6a509dd8af4388",
+      "de-en/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "de-en/model.bin": "399ce16d36b721cd166fe973b31c1f1195b92af200665eccd9a7fc62263e02ec",
+      "de-en/shared_vocabulary.json": "fa4c8d666c582ad39892a2ae5d4ded1b0ddde4b49dc784a7fcbd73940f9fa13e",
+      "de-en/source.spm": "bbd1f495eea99c8e21ae086d9146e0fa7b096c3dfdd9ba07ab8b631889df5c9b",
+      "de-en/target.spm": "678f2a1177d8389f67b66299762dcc4fc567e89b07e212ba91b0c56daecf47ce"
+    }
+  },
+  "it": {
+    "name": "Italian",
+    "bytes": 139204361,
+    "sha256": "d499c40c80975c0c7ce8c8ab103f10ee7394670a72a7c03ee9ef38ed10786de0",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-it-v1.tar.gz",
+    "files": {
+      "en-it/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "en-it/MODEL_CARD.md": "c478ba7a5c5ecc7cb608fdbf807cdf69e48e4d713626efc8a2494375497ca185",
+      "en-it/NOTICE.txt": "4f1dbc18d1ed122c89417d8bf40de58ea7932e1a06c3dde790abe395548ce916",
+      "en-it/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "en-it/model.bin": "6d6e83c47a455568bbe89d10184dc8093b6761d7b13545c2cd07ec080e42b68e",
+      "en-it/shared_vocabulary.json": "7b6e620b328335c4ed0e1d923fa2374f4caf004425008502aab3bf336deecc47",
+      "en-it/source.spm": "2efff2c37e51842c2817a6770280979b5dd803cebbe2928e576d42a888f89537",
+      "en-it/target.spm": "ef5b179cd5933782af78595099807b5c0156bd67665e4c3af425c7aec6d02d34",
+      "it-en/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "it-en/MODEL_CARD.md": "45a950bcb79576832baf346543ac3fe054d4fb2a03f713dc255b27811f4c0cbd",
+      "it-en/NOTICE.txt": "69b3ffbac1cf067ac4992f773325e6457d0ba616a948d082ec2d270ac49c8c4e",
+      "it-en/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "it-en/model.bin": "a9e2a6f326679be7f1ed1cebfa070bbc2e78cca6930c12480d82f2e6ca0a7fb2",
+      "it-en/shared_vocabulary.json": "493ed8b6729325acf56272e0fd96fc2e5db6a098e85b5240e08b6288c5d1d1d4",
+      "it-en/source.spm": "1bd307e2756991d470e4b40172147f7889b46a323b1a9a2150e66274825b1f21",
+      "it-en/target.spm": "5d0ea845f1daa59c379e797de366607b75594935f7c6d476c933e527bf25e0a8"
+    }
+  },
+  "nl": {
+    "name": "Dutch",
+    "bytes": 135286157,
+    "sha256": "51f42216f9a9dc4f87e0b142c48cb1d69f476110b4394a9f9681a5fff76a6d8f",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-nl-v1.tar.gz",
+    "files": {
+      "en-nl/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "en-nl/MODEL_CARD.md": "0a0fbb867d334fca38994124f7416196e0323d7749edd307a512bb41b9b9e486",
+      "en-nl/NOTICE.txt": "79736f3e2be020cd27e081c5a871ce83261faf9626ab0fb70654db62c1bcf41f",
+      "en-nl/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "en-nl/model.bin": "6399213f6bf2144d766438c6703e03126eaec562e91ed5d3be31e26180bd830c",
+      "en-nl/shared_vocabulary.json": "78c1ea4f71b7d582051c7250032d2d959e60c5d42078f5d540951153ad836774",
+      "en-nl/source.spm": "d05781fde84b8793191528a7a176e1b17f96265388f602379ee6ae3139f59141",
+      "en-nl/target.spm": "f538d23d4b30641cd97c608d2a83890d503aa1286a5560f19ef949404a786e94",
+      "nl-en/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "nl-en/MODEL_CARD.md": "836d28b9ae7f2d46a204e0cb728882287befeb997390059464ab3eaee313b6c8",
+      "nl-en/NOTICE.txt": "01d1d4db797ac71ec69790eb69022a463f7d26bc6f78e12db5b0c806db852a1f",
+      "nl-en/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "nl-en/model.bin": "999d3c51fa30cb198ec609521b907984fc7df3c6c024404ab0a70dccffdf0cd0",
+      "nl-en/shared_vocabulary.json": "78c1ea4f71b7d582051c7250032d2d959e60c5d42078f5d540951153ad836774",
+      "nl-en/source.spm": "f538d23d4b30641cd97c608d2a83890d503aa1286a5560f19ef949404a786e94",
+      "nl-en/target.spm": "d05781fde84b8793191528a7a176e1b17f96265388f602379ee6ae3139f59141"
+    }
+  },
+  "sv": {
+    "name": "Swedish",
+    "bytes": 133285962,
+    "sha256": "85c457218e4c5bafcbc456b96f4bd309ca8dce2e322356e21e3084faa9eb220d",
+    "url": "https://github.com/Art-of-Technology/maestro-desk/releases/download/translation-packages-v1/translation-sv-v1.tar.gz",
+    "files": {
+      "en-sv/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "en-sv/MODEL_CARD.md": "37d0b99b1aa9758a21cd78ace110fbf1ab53398347aab96a7176f0619e8c74c8",
+      "en-sv/NOTICE.txt": "2668482f69ae8b02b6748760959ca64d524831ea851ee68b8ab0d624bdbd86af",
+      "en-sv/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "en-sv/model.bin": "01d4c13209f45db2ad3a9df1bb5f2e376a2d2901d890b42c566e8d45ea453a76",
+      "en-sv/shared_vocabulary.json": "dc825a4f74d3c8da356066a765ab0827c9f9c8bafebcd5a4fd7fdbae1962bcbb",
+      "en-sv/source.spm": "70d69a2c08a7a2c18e4529c8ff62886aad2f8fd0e94fedeafe4bafc47a5f0d69",
+      "en-sv/target.spm": "845278915ae2a708063110903d08c1e75ebb36607ef16ec9530955e1e95e62b8",
+      "sv-en/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "sv-en/MODEL_CARD.md": "1683b7fc7d2b9249d50400f9b775b9d8e5dd426835639bbc3f5c3825b7e4e0e3",
+      "sv-en/NOTICE.txt": "ba72331c6800924ded1339f3c988573668f6678d158586e2a9ae75c279684e17",
+      "sv-en/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "sv-en/model.bin": "7380cdcc6d082f5f4c08861afc64fa59ec2aa7fc28d3a58dc1e5212f6edd4f17",
+      "sv-en/shared_vocabulary.json": "dc825a4f74d3c8da356066a765ab0827c9f9c8bafebcd5a4fd7fdbae1962bcbb",
+      "sv-en/source.spm": "845278915ae2a708063110903d08c1e75ebb36607ef16ec9530955e1e95e62b8",
+      "sv-en/target.spm": "70d69a2c08a7a2c18e4529c8ff62886aad2f8fd0e94fedeafe4bafc47a5f0d69"
+    }
+  }
+}

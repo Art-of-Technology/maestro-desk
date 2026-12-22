@@ -36,8 +36,9 @@ Translation uses our own service and needs no Anthropic key or AI credit. It nev
 
 - **Service:** `translate/` in this repo. It runs the University of Helsinki
   Opus-MT "tc-big" models (licence CC-BY 4.0, credit: Helsinki-NLP / OPUS-MT,
-  Tiedemann et al.) with CTranslate2. The models are baked into the image at
-  pinned revisions; the running container downloads nothing and logs no text.
+  Tiedemann et al.) with CTranslate2. The baseline models are baked into the image
+  at pinned revisions. Optional language packages download from the pinned GitHub
+  release catalogue when an admin installs them. The service logs no message text.
   It has no public address: only the API reaches it, at `TRANSLATE_URL`.
 - **Languages loaded today:** English, Spanish, Finnish. Pairs without English
   go through English. `GET /api/v1/ai/status` lists them as
@@ -78,9 +79,29 @@ Translation uses our own service and needs no Anthropic key or AI credit. It nev
   reports healthy, so a broken image fails its deploy.
   The first translation after a change of language waits about a second for
   the load; the translations themselves are identical.
-- **Adding a language:** add its two models (to and from English) to
-  `translate/Dockerfile` and redeploy the service. Memory does not grow with
-  the number of languages, only the image size does. The API needs no change.
+- **Adding a language:** Platform Admins use Settings → Translation languages.
+  Choose Install language or Retry installation from the compatible catalogue.
+  Packages contain both English directions; other pairs use English as a pivot.
+  The service downloads a pinned archive, checks its size, checksum, contents and
+  both models, then activates it atomically. No customer text goes to the package host.
+  Downloads run in the background, one at a time; existing languages keep working.
+  Other API processes discover installed pairs within 30 seconds.
+- **Persistent storage:** mount the named volume `respovia-translation-packages`
+  at `/data` on the translation application (one replica). `/data/packages` must
+  be writable by UID 10001. Keep this volume on redeploy; do not mount over `/models`.
+  On restart, every model file is checked against the trusted catalogue before loading;
+  damaged packages and interrupted installs become retryable. Storage failures do not
+  prevent the baked-in languages from starting.
+  Runtime installers never run model conversion or arbitrary commands.
+- **Maintaining the catalogue:** pinned model sources and licences live in
+  `translate/package-sources.json`. Build the Dockerfile's `tooling` target and run
+  `build_packages.py` with an empty, writable `/output`. Existing archives are rejected
+  so old or interrupted builds cannot be silently reused. Test the resulting packages, publish
+  the archives as assets on the `translation-packages-v1` GitHub release, and commit
+  the generated `catalogue.json`. Never replace published assets: new versions need
+  a new release and checksum. Only vetted compatible packages belong in this catalogue.
+  Packages carry source attribution, model cards and licences. Installation does
+  not certify translation quality; agents should still check important wording.
 - **Running it locally:** `docker build -t respovia-translate translate`, then
   `docker run -e TRANSLATE_ALLOW_NO_KEY=1 -p 127.0.0.1:5000:5000 respovia-translate` and set
   `TRANSLATE_URL=http://127.0.0.1:5000`. The first build downloads about
