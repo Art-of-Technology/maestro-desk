@@ -89,11 +89,14 @@ Translation uses our own service and needs no Anthropic key or AI credit. It nev
 - **Persistent storage:** mount the named volume `respovia-translation-packages`
   at `/data` on the translation application (one replica). `/data/packages` must
   be writable by UID 10001. Keep this volume on redeploy; do not mount over `/models`.
-  On restart, installed packages are checked and interrupted installs become retryable.
+  On restart, every model file is checked against the trusted catalogue before loading;
+  damaged packages and interrupted installs become retryable. Storage failures do not
+  prevent the baked-in languages from starting.
   Runtime installers never run model conversion or arbitrary commands.
 - **Maintaining the catalogue:** pinned model sources and licences live in
   `translate/package-sources.json`. Build the Dockerfile's `tooling` target and run
-  `build_packages.py` with a writable `/output`. Test the resulting packages, publish
+  `build_packages.py` with an empty, writable `/output`. Existing archives are rejected
+  so old or interrupted builds cannot be silently reused. Test the resulting packages, publish
   the archives as assets on the `translation-packages-v1` GitHub release, and commit
   the generated `catalogue.json`. Never replace published assets: new versions need
   a new release and checksum. Only vetted compatible packages belong in this catalogue.

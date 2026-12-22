@@ -32,6 +32,8 @@ class PackagesTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.data = archive()
         self.entry = {'name': 'German', 'url': 'https://example.invalid/fixed-package', 'bytes': len(self.data),
+                      'files': {f'{pair}/{name}': hashlib.sha256(b'{}').hexdigest()
+                                for pair in ('en-de', 'de-en') for name in ('model.bin', 'config.json', 'source.spm', 'target.spm')},
                       'sha256': hashlib.sha256(self.data).hexdigest()}
         self.engine = SimpleNamespace(pairs={('en', 'es'): '/existing/en-es', ('es', 'en'): '/existing/es-en'})
         self.installer = Installer(self.engine, self.root, {'de': self.entry, 'fr': {**self.entry, 'name': 'French'}})
@@ -154,6 +156,22 @@ class PackagesTest(unittest.TestCase):
         self.assertIsNone(self.installer.active)
         entry = next(item for item in self.installer.listing()['languages'] if item['code'] == 'de')
         self.assertEqual(entry['status'], 'available')
+
+    def test_changed_persisted_model_is_rejected_before_loading(self):
+        self.run_install()
+        (self.root / 'de' / 'de-en' / 'model.bin').write_bytes(b'changed model')
+        restored = Installer(SimpleNamespace(pairs={}), self.root, {'de': self.entry})
+        with patch.object(restored, 'check') as check:
+            restored.restore()
+            check.assert_not_called()
+        self.assertFalse(restored.installed('de'))
+        self.assertEqual(restored.states['de']['status'], 'failed')
+
+    def test_download_deadline_does_not_activate_partial_package(self):
+        with patch('packages.time.monotonic', side_effect=[0, 0, 1801]):
+            self.run_install()
+        self.assertFalse(self.installer.installed('de'))
+        self.assertEqual(self.installer.states['de']['status'], 'failed')
 
 
 if __name__ == '__main__':

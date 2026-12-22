@@ -27,6 +27,20 @@ def validate(folder, code):
             raise ValueError('Incomplete package')
 
 
+def fingerprints(folder, code):
+    validate(folder, code)
+    result = {}
+    for pair in (f'en-{code}', f'{code}-en'):
+        if (folder / pair).is_symlink():
+            raise ValueError('Invalid package directory')
+        for path in sorted((folder / pair).iterdir()):
+            if path.is_symlink() or not path.is_file() or path.name not in FILES:
+                raise ValueError('Invalid package file')
+            with path.open('rb') as source:
+                result[f'{pair}/{path.name}'] = hashlib.file_digest(source, 'sha256').hexdigest()
+    return result
+
+
 def unpack(archive, destination, code):
     pairs = {f'en-{code}', f'{code}-en'}
     with tarfile.open(archive, 'r:gz') as tar:
@@ -111,7 +125,8 @@ class Installer:
             try:
                 if (folder / 'ready').read_text() != entry['sha256']:
                     raise ValueError('Package version changed')
-                validate(folder, code)
+                if fingerprints(folder, code) != entry['files']:
+                    raise ValueError('Installed package integrity check failed')
                 self.check(folder)
                 self.activate(code, folder)
                 # Recovery must work even when storage cannot accept status writes.
@@ -154,7 +169,12 @@ class Installer:
             archive = stage / 'package.tar.gz'
             digest, received, deadline = hashlib.sha256(), 0, time.monotonic() + 1800
             with urllib.request.urlopen(entry['url'], timeout=30) as response, archive.open('wb') as target:
-                while chunk := response.read(1024 * 1024):
+                while True:
+                    if time.monotonic() > deadline:
+                        raise ValueError('Download limit exceeded')
+                    chunk = response.read1(1024 * 1024)
+                    if not chunk:
+                        break
                     received += len(chunk)
                     if received > entry['bytes'] or time.monotonic() > deadline:
                         raise ValueError('Download limit exceeded')
@@ -166,6 +186,8 @@ class Installer:
             contents = stage / 'contents'
             contents.mkdir()
             unpack(archive, contents, code)
+            if fingerprints(contents, code) != entry['files']:
+                raise ValueError('Package contents do not match the catalogue')
             self.check(contents)
             self.state(code, 'installing')
             (contents / 'ready').write_text(entry['sha256'])
