@@ -43,11 +43,13 @@ mock.module('./db.js', () => ({
 let postmarkCalls: string[] = []; // request body JSON
 let slackCalls: Array<{ url: string; body: string }> = [];
 let slackOk = true;
+let postmarkOk = true;
 const origFetch = globalThis.fetch;
 globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
   const u = String(url);
   if (u.includes('postmarkapp.com')) {
     postmarkCalls.push(init?.body ?? '');
+    if (!postmarkOk) throw new Error('postmark down');
     return {
       ok: true,
       json: async () => ({ MessageID: 'm', SubmittedAt: 't', To: 'x', ErrorCode: 0, Message: '' }),
@@ -57,19 +59,27 @@ globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
   return { ok: slackOk, status: slackOk ? 200 : 500 } as Response;
 }) as typeof fetch;
 
-const { sendOpsAlert, alertingConfigured } = await import('./alert.js');
+const { sendOpsAlert, alertingConfigured, __setAlertClockForTests, __resetAlertLimiterForTests } =
+  await import('./alert.js');
+let fakeNow = 1_800_000_000_000;
+const HOUR = 3600_000;
 
 afterAll(() => {
   mock.restore();
   globalThis.fetch = origFetch;
+  __setAlertClockForTests(null);
 });
 
 beforeEach(() => {
+  fakeNow = 1_800_000_000_000;
+  __setAlertClockForTests(() => fakeNow);
+  __resetAlertLimiterForTests();
   postmarkCalls = [];
   slackCalls = [];
   claimResult = [{ should_send: true, suppressed_since: 0 }];
   claimThrows = false;
   slackOk = true;
+  postmarkOk = true;
   envObj.ALERT_EMAIL_TO = '';
   envObj.SLACK_ALERT_WEBHOOK_URL = '';
   envObj.POSTMARK_SERVER_TOKEN = 'postmark-token';
@@ -160,5 +170,125 @@ describe('sendOpsAlert', () => {
     slackOk = false; // Slack returns 500
     await sendOpsAlert(alert); // must resolve, not reject
     expect(postmarkCalls).toHaveLength(1);
+  });
+});
+
+describe('sendOpsAlert — in-process limiter when the dedup claim is down', () => {
+  beforeEach(() => {
+    envObj.ALERT_EMAIL_TO = 'ops@respovia.test';
+    claimThrows = true;
+  });
+
+  it('sends the first occurrence, suppresses repeats, still sends other signatures', async () => {
+    await sendOpsAlert(alert);
+    await sendOpsAlert(alert);
+    await sendOpsAlert(alert);
+    expect(postmarkCalls).toHaveLength(1);
+    await sendOpsAlert({ ...alert, signature: 'test:other', title: 'Other thing' });
+    expect(postmarkCalls).toHaveLength(2);
+    expect(postmarkCalls[1]).toContain('Other thing');
+  });
+
+  it('sends again after the cooldown and reports the suppressed count', async () => {
+    await sendOpsAlert(alert);
+    await sendOpsAlert(alert);
+    await sendOpsAlert(alert);
+    fakeNow += HOUR - 1;
+    await sendOpsAlert(alert);
+    expect(postmarkCalls).toHaveLength(1);
+    fakeNow += 1;
+    await sendOpsAlert(alert);
+    expect(postmarkCalls).toHaveLength(2);
+    expect(postmarkCalls[1]).toContain('3 more occurrence');
+  });
+
+  it('a storm of one failing job across an outage yields one message per hour', async () => {
+    for (let minute = 0; minute < 180; minute++) {
+      await sendOpsAlert(alert);
+      fakeNow += 60_000;
+    }
+    expect(postmarkCalls).toHaveLength(3);
+  });
+});
+
+describe('sendOpsAlert — hourly ceiling across all signatures', () => {
+  beforeEach(() => {
+    envObj.ALERT_EMAIL_TO = 'ops@respovia.test';
+    envObj.SLACK_ALERT_WEBHOOK_URL = SLACK_URL;
+  });
+  const distinct = (i: number) => ({ signature: `test:sig:${i}`, title: `Problem ${i}`, detail: 'boom' });
+
+  it('message 21 is a single cap notice, later ones are dropped, next hour resumes', async () => {
+    for (let i = 0; i < 20; i++) await sendOpsAlert(distinct(i));
+    expect(postmarkCalls).toHaveLength(20);
+    expect(JSON.stringify(postmarkCalls)).not.toContain('Alert cap reached');
+
+    await sendOpsAlert(distinct(20));
+    expect(postmarkCalls).toHaveLength(21);
+    expect(slackCalls).toHaveLength(21);
+    expect(postmarkCalls[20]).toContain('Alert cap reached');
+    expect(postmarkCalls[20]).not.toContain('Problem 20');
+    expect(slackCalls[20].body).toContain('Alert cap reached');
+
+    for (let i = 21; i < 40; i++) await sendOpsAlert(distinct(i));
+    expect(postmarkCalls).toHaveLength(21);
+    expect(slackCalls).toHaveLength(21);
+
+    fakeNow += HOUR;
+    await sendOpsAlert(distinct(99));
+    expect(postmarkCalls).toHaveLength(22);
+    expect(postmarkCalls[21]).toContain('Problem 99');
+  });
+
+  it('applies when the dedup claim is down too', async () => {
+    claimThrows = true;
+    for (let i = 0; i < 60; i++) await sendOpsAlert(distinct(i));
+    expect(postmarkCalls).toHaveLength(21);
+  });
+
+  it('suppressed alerts do not use up the ceiling', async () => {
+    claimResult = [{ should_send: false, suppressed_since: 0 }];
+    for (let i = 0; i < 50; i++) await sendOpsAlert(distinct(i));
+    claimResult = [{ should_send: true, suppressed_since: 0 }];
+    await sendOpsAlert(distinct(100));
+    expect(postmarkCalls).toHaveLength(1);
+    expect(postmarkCalls[0]).toContain('Problem 100');
+  });
+
+  it('a capped alert is not stamped by the dedup claim, so it fires once the cap lifts', async () => {
+    claimThrows = true; // in-process dedup, so the stamp is observable
+    for (let i = 0; i < 20; i++) await sendOpsAlert(distinct(i));
+    fakeNow += HOUR / 2;
+    await sendOpsAlert({ signature: 'audit-tamper:w1', title: 'Tamper', detail: 'x' }); // capped
+    expect(JSON.stringify(postmarkCalls)).not.toContain('Tamper');
+    // Cap window rolls over; had the capped alert been stamped at +30 min its
+    // dedup cooldown would still be running here.
+    fakeNow += HOUR / 2;
+    await sendOpsAlert({ signature: 'audit-tamper:w1', title: 'Tamper', detail: 'x' });
+    expect(postmarkCalls[postmarkCalls.length - 1]).toContain('Tamper');
+  });
+
+  it('per-route API errors cannot use more than half the ceiling', async () => {
+    const apiErr = (i: number) => ({ signature: `api-error:GET:/r${i}:Error`, title: `Route ${i}`, detail: 'x' });
+    for (let i = 0; i < 30; i++) await sendOpsAlert(apiErr(i));
+    // 10 route alerts + 1 cap notice
+    expect(postmarkCalls).toHaveLength(11);
+    expect(postmarkCalls[10]).toContain('Alert cap reached');
+    await sendOpsAlert({ signature: 'platform-sender-rejected', title: 'Sender rejected', detail: 'x' });
+    expect(postmarkCalls).toHaveLength(12);
+    expect(postmarkCalls[11]).toContain('Sender rejected');
+  });
+
+  it('retries the cap notice when its delivery failed', async () => {
+    envObj.SLACK_ALERT_WEBHOOK_URL = '';
+    for (let i = 0; i < 20; i++) await sendOpsAlert(distinct(i));
+    postmarkOk = false;
+    await sendOpsAlert(distinct(20)); // notice attempt fails
+    postmarkOk = true;
+    await sendOpsAlert(distinct(21)); // notice retried and delivered
+    await sendOpsAlert(distinct(22)); // no further notice
+    const notices = postmarkCalls.filter((b) => b.includes('Alert cap reached'));
+    expect(notices).toHaveLength(2); // one failed attempt + one delivered
+    expect(postmarkCalls).toHaveLength(22);
   });
 });
